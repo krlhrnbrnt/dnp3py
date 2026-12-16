@@ -34,9 +34,8 @@ from dnp3.master import (
     MasterRunner,
     MasterRunnerError,
     RequestRejectedError,
-    ResponseTimeoutError,
-    TimeSyncError,
 )
+from dnp3.master.handler import ResponseInfo
 from dnp3.transport_io.channel import Channel, ChannelError, TcpConfig
 from dnp3.transport_io.tcp_client import TcpClientChannel
 from dnp3.transport_io.udp import UdpChannel, UdpConfig
@@ -52,6 +51,8 @@ logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
 
 _LISTEN_TIMEOUT = 1.0
+# IIN2 bits an outstation sets when it did not carry out a request (IEEE 1815-2012 4.2.2.7.2).
+_REFUSED = IIN.NO_FUNC_CODE_SUPPORT | IIN.OBJECT_UNKNOWN | IIN.PARAMETER_ERROR
 _CROB_CODES = {
     "latch_on": ControlCode.LATCH_ON,
     "latch_off": ControlCode.LATCH_OFF,
@@ -60,8 +61,6 @@ _CROB_CODES = {
     "trip": ControlCode.TRIP_PULSE_ON,
     "close": ControlCode.CLOSE_PULSE_ON,
 }
-# Failures that mean the outstation answered badly or not at all, but the link may still be up.
-_REQUEST_FAILURES = (ResponseTimeoutError, RequestRejectedError, TimeSyncError)
 
 
 class LinkState(StrEnum):
@@ -131,6 +130,15 @@ def _describe(exc: BaseException) -> str:
     return str(exc) or type(exc).__name__
 
 
+async def _close_quietly(runner: MasterRunner | None, tap: TapChannel | None) -> None:
+    if runner is not None:
+        with contextlib.suppress(Exception):
+            await runner.close()
+    if tap is not None:
+        with contextlib.suppress(Exception):
+            await tap.close()
+
+
 class Session:
     """Owns the master runner for one outstation at a time."""
 
@@ -157,6 +165,10 @@ class Session:
         self._settings: ConnectionSettings | None = None
         self._stop = asyncio.Event()
         self._tasks: list[asyncio.Task[None]] = []
+        self._generation = 0
+        self._connect_task: asyncio.Task[object] | None = None
+        # Called when a new connection empties the point tables.
+        self.on_points_cleared: Callable[[], None] = lambda: None
 
     @property
     def status(self) -> SessionStatus:
@@ -173,13 +185,25 @@ class Session:
     # -- lifecycle ------------------------------------------------------------
 
     async def connect(self, connection: ConnectionSettings, scans: Sequence[ScanSettings]) -> None:
-        """Open the link and run the startup steps. A failure to open leaves the session offline with the error."""
+        """Open the link and run the startup steps. A failure to open leaves the session offline with the error.
+
+        A `disconnect()` while the link is opening cancels this attempt. Each attempt carries a
+        generation number, so an attempt that finishes after it was superseded closes only its own
+        runner and channel and never touches the current session.
+        """
         if self._status.state is not LinkState.OFFLINE:
             raise SessionError(f"already {self._status.state.value}")
+        self._generation += 1
+        generation = self._generation
+        self._connect_task = asyncio.current_task()
         self._settings = connection
-        self._set_status(state=LinkState.CONNECTING, error=None, iin=())
+        self._points.clear()
+        self.on_points_cleared()
+        self._set_status(state=LinkState.CONNECTING, error=None, iin=(), endpoints=None)
         for decoder in self._decoders.values():
             decoder.reset()
+        runner: MasterRunner | None = None
+        tap: TapChannel | None = None
         try:
             tap = TapChannel(self._channel_factory(connection), self._record)
             runner = MasterRunner(
@@ -187,22 +211,29 @@ class Session:
                 channel=tap,
                 response_timeout=connection.response_timeout,
             )
-            self._tap, self._runner = tap, runner
             await runner.open()
-        except (ChannelError, MasterRunnerError, OSError) as exc:
-            await self._teardown()
-            self._event(f"connect to {connection.host}:{connection.port} failed: {_describe(exc)}", error=True)
-            self._set_status(state=LinkState.OFFLINE, error=_describe(exc))
+        except asyncio.CancelledError:
+            await _close_quietly(runner, tap)
+            if generation != self._generation:
+                return
+            raise
+        except Exception as exc:
+            await _close_quietly(runner, tap)
+            if generation == self._generation:
+                self._event(f"connect to {connection.host}:{connection.port} failed: {_describe(exc)}", error=True)
+                self._set_status(state=LinkState.OFFLINE, error=_describe(exc))
             return
+        finally:
+            if self._connect_task is asyncio.current_task():
+                self._connect_task = None
+        if generation != self._generation:
+            await _close_quietly(runner, tap)
+            return
+        self._runner, self._tap = runner, tap
         self._stop = asyncio.Event()
         self._set_status(state=LinkState.ONLINE, endpoints=self._endpoints(connection, tap))
         self._event(f"connected to {connection.host}:{connection.port} over {connection.transport.value.upper()}")
-        try:
-            await runner.startup()
-        except _REQUEST_FAILURES as exc:
-            self._event(f"startup step failed: {_describe(exc)}", error=True)
-        except (LinkError, ChannelError, MasterRunnerError) as exc:
-            await self._drop(exc)
+        if not await self._startup(runner, connection) or generation != self._generation:
             return
         self._scheduler.set_scans(scans)
         self._scheduler.start()
@@ -211,10 +242,38 @@ class Session:
             asyncio.create_task(self._listen()),
         ]
 
+    async def _startup(self, runner: MasterRunner, connection: ConnectionSettings) -> bool:
+        """Run the enabled startup steps one by one; returns False if the link went away.
+
+        `MasterRunner.startup()` stops at the first failure. Here a refused step is logged and the
+        next one still runs, as opendnp3's independent startup tasks do: an outstation without
+        unsolicited reporting refuses DISABLE_UNSOLICITED, and its integrity poll still matters.
+        """
+        steps: list[tuple[str, Callable[[MasterRunner], Awaitable[object]]]] = []
+        if connection.disable_unsolicited_on_startup:
+            steps.append(("disable unsolicited", lambda r: r.disable_unsolicited()))
+        if connection.time_sync_on_startup:
+            steps.append(("time sync", lambda r: r.time_sync()))
+        if connection.startup_integrity_poll:
+            steps.append(("integrity poll", lambda r: r.integrity_poll()))
+        if connection.enable_unsolicited_on_startup:
+            steps.append(("enable unsolicited", lambda r: r.enable_unsolicited()))
+        for label, step in steps:
+            try:
+                await self._call(f"startup {label}", step)
+            except Exception:  # _call has logged it, or dropped the link
+                if runner is not self._runner or self._status.state is not LinkState.ONLINE:
+                    return False
+        return runner is self._runner and self._status.state is LinkState.ONLINE
+
     async def disconnect(self) -> None:
-        """Close the link at the user's request."""
+        """Close the link at the user's request, also while it is still opening."""
         if self._status.state is LinkState.OFFLINE:
             return
+        self._generation += 1
+        attempt = self._connect_task
+        if attempt is not None and attempt is not asyncio.current_task():
+            attempt.cancel()
         await self._teardown()
         self._event("disconnected")
         self._set_status(state=LinkState.OFFLINE, error=None)
@@ -318,14 +377,42 @@ class Session:
     async def _call(self, label: str, action: Callable[[MasterRunner], Awaitable[_T]]) -> _T:
         runner = self._require_online()
         try:
-            return await action(runner)
-        except _REQUEST_FAILURES as exc:
-            self._event(f"{label} failed: {_describe(exc)}", error=True)
+            result = await action(runner)
+            refused = self._refusal(result)
+            if refused is not None:
+                raise RequestRejectedError(f"outstation refused it: {refused}", IIN(0))
+            return result
+        except asyncio.CancelledError:
             raise
-        except (LinkError, ChannelError, MasterRunnerError) as exc:
+        except (LinkError, ChannelError) as exc:
             if runner is self._runner and self._status.state is LinkState.ONLINE:
                 await self._drop(exc)
             raise
+        except MasterRunnerError as exc:
+            # A closed runner means the link is gone. An open one means the outstation answered
+            # badly (a broken sequence walk, a control answer over several fragments): on a test
+            # bench that is a finding to log, and the link stays up, as `run_polls()` retries it.
+            if not runner.is_open:
+                if runner is self._runner and self._status.state is LinkState.ONLINE:
+                    await self._drop(exc)
+                raise
+            self._event(f"{label} failed: {_describe(exc)}", error=True)
+            raise
+        except Exception as exc:
+            self._event(f"{label} failed: {_describe(exc)}", error=True)
+            raise
+
+    @staticmethod
+    def _refusal(result: object) -> str | None:
+        """Names of the refusal IIN bits in the last fragment of a response burst, if any.
+
+        Only reads and the unsolicited switches come back as a burst; the runner already raises
+        for refused controls, time syncs and clear restart.
+        """
+        if not isinstance(result, list) or not result or not isinstance(result[-1], ResponseInfo):
+            return None
+        bits = result[-1].iin & _REFUSED
+        return "|".join(str(flag.name) for flag in IIN if flag & bits) or None
 
     async def _run_scan(self, scan: ScanSettings) -> None:
         if scan.kind is ScanKind.INTEGRITY:
@@ -370,12 +457,7 @@ class Session:
         self._tasks = []
         runner, tap = self._runner, self._tap
         self._runner, self._tap = None, None
-        if runner is not None:
-            with contextlib.suppress(Exception):
-                await runner.close()
-        if tap is not None:
-            with contextlib.suppress(Exception):
-                await tap.close()
+        await _close_quietly(runner, tap)
 
     def _record(self, raw: RawFrame) -> None:
         decode = self._decoders[raw.direction].decode(raw)

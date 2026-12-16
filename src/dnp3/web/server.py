@@ -19,6 +19,7 @@ from dataclasses import asdict, replace
 from importlib.resources import files
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from aiohttp import WSMsgType, web
 
@@ -61,7 +62,7 @@ _STATIC_TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/c
 _CROB_CODES = ("latch_on", "latch_off", "pulse_on", "pulse_off", "trip", "close")
 _ACTIONS = ("enable_unsolicited", "disable_unsolicited", "time_sync", "clear_restart")
 
-_STATE: web.AppKey[WebState] = web.AppKey("state")
+STATE: web.AppKey[WebState] = web.AppKey("state")
 
 
 class MessageError(ValueError):
@@ -182,6 +183,7 @@ class WebState:
             on_command=lambda row: self.broadcast({"type": "command_result", "result": _command(row)}),
             channel_factory=channel_factory,
         )
+        self.session.on_points_cleared = self._clear_points
         self.session.set_scans(self.settings.scans)
         self.log.subscribe(self._entries.append)
         if self.warning is not None:
@@ -219,6 +221,10 @@ class WebState:
         task = asyncio.create_task(run())
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+
+    def _clear_points(self) -> None:
+        self._points.clear()
+        self.broadcast({"type": "points_cleared"})
 
     def _queue_points(self, rows: list[PointRow]) -> None:
         for row in rows:
@@ -269,9 +275,16 @@ class WebState:
             "warning": self.warning,
         }
 
-    def save(self, settings: Settings) -> None:
+    def save(self, ws: web.WebSocketResponse, settings: Settings) -> None:
+        """Keep the settings and write them; a failed write is reported but does not stop the action."""
         self.settings = settings
-        save_settings(self.path, settings)
+        try:
+            save_settings(self.path, settings)
+        except OSError as exc:
+            message = f"could not save settings to {self.path}: {exc}"
+            self.log.add_event(message, time.time(), error=True)
+            self.spawn(self._error(ws, None, MessageError(message)))
+            return
         self.warning = None
 
     def endpoints(self) -> Endpoints:
@@ -336,7 +349,7 @@ class WebState:
         if not isinstance(connection, dict):
             raise MessageError("connection must be an object")
         settings = replace(self.settings, connection=connection_from_dict(connection))
-        self.save(settings)
+        self.save(ws, settings)
         self.broadcast({"type": "settings", "settings": settings_to_dict(settings)})
         return self.session.connect(settings.connection, settings.scans)
 
@@ -361,7 +374,7 @@ class WebState:
 
     def _on_scans(self, ws: web.WebSocketResponse, msg: dict[str, Any]) -> None:
         scans = scans_from_list(msg.get("scans"))  # type: ignore[arg-type]
-        self.save(replace(self.settings, scans=scans))
+        self.save(ws, replace(self.settings, scans=scans))
         self.session.set_scans(scans)
 
     def _on_log_page(self, ws: web.WebSocketResponse, msg: dict[str, Any]) -> Awaitable[None]:
@@ -403,12 +416,18 @@ def _static_file(name: str) -> web.Response:
 
 
 async def _websocket(request: web.Request) -> web.WebSocketResponse:
-    state = request.app[_STATE]
+    state = request.app[STATE]
+    # Browsers let any page open a websocket to any host, so without this check a page from
+    # another site could operate the outstation through a tab on this machine.
+    origin = request.headers.get("Origin")
+    if origin is not None and urlsplit(origin).netloc != request.host:
+        raise web.HTTPForbidden(text="cross-origin websocket refused")
     ws = web.WebSocketResponse(heartbeat=30.0)
     await ws.prepare(request)
     state.flush()
-    await ws.send_json(state.snapshot())
+    # Join before the snapshot goes out: entries logged while it is sent then reach this tab too.
     state.sockets.add(ws)
+    await ws.send_json(state.snapshot())
     try:
         async for msg in ws:
             if msg.type is WSMsgType.TEXT:
@@ -423,7 +442,7 @@ def _download_name(suffix: str) -> str:
 
 
 async def _download_text(request: web.Request) -> web.Response:
-    state = request.app[_STATE]
+    state = request.app[STATE]
     return web.Response(
         text=to_text(state.log.entries()),
         content_type="text/plain",
@@ -432,7 +451,7 @@ async def _download_text(request: web.Request) -> web.Response:
 
 
 async def _download_pcap(request: web.Request) -> web.Response:
-    state = request.app[_STATE]
+    state = request.app[STATE]
     return web.Response(
         body=to_pcap(state.log.entries(), state.endpoints()),
         content_type="application/vnd.tcpdump.pcap",
@@ -449,7 +468,7 @@ def create_app(
     """Build the web application around one session."""
     state = WebState(data_dir, max_frames, channel_factory)
     app = web.Application()
-    app[_STATE] = state
+    app[STATE] = state
     app.on_startup.append(state.start)
     app.on_cleanup.append(state.stop)
     app.router.add_get("/", _index)

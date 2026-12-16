@@ -8,14 +8,15 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
+import aiohttp
 import pytest
-from aiohttp import WSMsgType
+from aiohttp import WSMsgType, web
 from aiohttp.test_utils import TestClient, TestServer
 
 from dnp3.core.enums import FunctionCode
 from dnp3.transport_io.channel import Channel
 from dnp3.transport_io.simulator import create_channel_pair
-from dnp3.web.server import create_app
+from dnp3.web.server import STATE, create_app
 from dnp3.web.settings import ConnectionSettings
 from tests.unit.master.test_tcp_runner import (
     MASTER_ADDR,
@@ -251,3 +252,50 @@ async def test_corrupt_settings_file_starts_with_warning(tmp_path: Path, peers: 
         snapshot = await receive(ws, "snapshot")
         assert snapshot["warning"] and "settings.json" in snapshot["warning"]
         assert any(e["error"] for e in snapshot["log"])
+
+
+async def test_failed_settings_save_still_connects(tmp_path: Path, peers: Peers) -> None:
+    (tmp_path / "settings.json").mkdir()  # nothing can be written where the file should go
+    app = create_app(data_dir=tmp_path, channel_factory=peers.factory)
+    async with TestClient(TestServer(app)) as client:
+        ws = await client.ws_connect("/ws")
+        await receive(ws, "snapshot")
+        await ws.send_json({"type": "connect", "connection": CONNECTION})
+        error = await receive(ws, "error")
+        assert "settings" in error["message"]
+        await until_status(ws, "online")
+
+
+async def test_cross_origin_websocket_refused(client: TestClient) -> None:
+    with pytest.raises(aiohttp.WSServerHandshakeError) as refused:
+        await client.ws_connect("/ws", headers={"Origin": "http://evil.example"})
+    assert refused.value.status == 403
+    host = f"{client.host}:{client.port}"
+    ws = await client.ws_connect("/ws", headers={"Origin": f"http://{host}"})
+    await receive(ws, "snapshot")
+
+
+async def test_new_tab_gets_entries_logged_while_its_snapshot_is_sent(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app_state = client.app[STATE]
+    original = web.WebSocketResponse.send_json
+
+    async def send_json(self: web.WebSocketResponse, data: Any, *args: Any, **kwargs: Any) -> None:
+        await original(self, data, *args, **kwargs)
+        if data.get("type") == "snapshot":
+            app_state.log.add_event("logged during the snapshot", 0.0)
+            app_state.flush()
+
+    monkeypatch.setattr(web.WebSocketResponse, "send_json", send_json)
+    ws = await client.ws_connect("/ws")
+    await receive(ws, "snapshot")
+    log = await receive(ws, "log")
+    assert [e["summary"] for e in log["entries"]] == ["logged during the snapshot"]
+
+
+async def test_connect_tells_browsers_to_clear_points(client: TestClient) -> None:
+    ws = await client.ws_connect("/ws")
+    await receive(ws, "snapshot")
+    await ws.send_json({"type": "connect", "connection": CONNECTION})
+    await receive(ws, "points_cleared")

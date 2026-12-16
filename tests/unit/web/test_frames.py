@@ -188,3 +188,12 @@ async def test_no_writes_after_the_link_failed(result: bytes | Exception) -> Non
     await tap.open()
     await tap.write_all(F1)
     assert inner.written == [F1]
+
+
+def test_bad_header_crc_resyncs_on_the_next_frame(splitter: FrameSplitter) -> None:
+    # A corrupted header must not be trusted for its length: the master's parser
+    # drops it and finds the next frame, so the log must show that frame too.
+    bad_header = bytes.fromhex("0564ff4401000a00aabb")
+    frames = splitter.feed(bad_header + F2, 1.0)
+    assert [f.data for f in frames] == [bad_header, F2]
+    assert frames[0].error == "junk" and frames[1].frame is not None

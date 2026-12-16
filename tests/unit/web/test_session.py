@@ -10,6 +10,7 @@ import pytest
 
 from dnp3.core.enums import CommandStatus, FunctionCode
 from dnp3.core.flags import IIN
+from dnp3.master import RequestRejectedError
 from dnp3.transport_io.channel import Channel, ChannelError
 from dnp3.transport_io.simulator import SimulatorChannel, create_channel_pair
 from dnp3.web.framelog import EntryKind, FrameLog
@@ -306,3 +307,138 @@ async def test_set_scans_and_run_now(rig: Rig) -> None:
     [request] = await responder
     assert FunctionCode(request[1]) is FunctionCode.READ
     assert session.scheduler.states()[0].last_result == "ok"
+
+
+class SlowOpen:
+    """A channel whose open waits until released, like a TCP dial to an unreachable host."""
+
+    def __init__(self, inner: Channel) -> None:
+        self.inner = inner
+        self.release = asyncio.Event()
+        self.closed = False
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self.inner, name)
+
+    async def open(self) -> None:
+        await self.release.wait()
+        await self.inner.open()
+
+    async def close(self) -> None:
+        self.closed = True
+        await self.inner.close()
+
+
+async def test_disconnect_while_connecting_cancels_the_attempt(rig: Rig) -> None:
+    slow: list[SlowOpen] = []
+
+    def factory(settings: ConnectionSettings) -> Channel:
+        slow.append(SlowOpen(rig.factory(settings)))
+        return slow[-1]  # type: ignore[return-value]
+
+    session = rig.make(factory)
+    first = asyncio.create_task(session.connect(QUIET, ()))
+    while not slow:
+        await asyncio.sleep(0)
+    assert session.status.state is LinkState.CONNECTING
+    await session.disconnect()
+    assert session.status.state is LinkState.OFFLINE
+    await asyncio.wait_for(first, 1.0)
+    assert slow[0].closed
+
+    second = asyncio.create_task(session.connect(QUIET, ()))
+    while len(slow) < 2:
+        await asyncio.sleep(0)
+    slow[1].release.set()
+    await rig.ends[-1].open()
+    await second
+    slow[0].release.set()
+    await asyncio.sleep(0.05)
+    assert session.status.state is LinkState.ONLINE
+    responder = answer_requests(rig.peer, 1)
+    await session.class_poll(True, True, True)
+    await responder
+
+
+async def test_unexpected_open_error_goes_offline(rig: Rig) -> None:
+    def broken(settings: ConnectionSettings) -> Channel:
+        raise UnicodeError("label too long")
+
+    session = rig.make(broken)
+    await session.connect(QUIET, ())
+    assert session.status.state is LinkState.OFFLINE and "label too long" in (session.status.error or "")
+
+
+async def test_refused_startup_step_does_not_skip_the_rest(rig: Rig) -> None:
+    session = rig.make()
+    settings = ConnectionSettings(
+        master_address=MASTER_ADDR,
+        outstation_address=OUTSTATION_ADDR,
+        response_timeout=1.0,
+        disable_unsolicited_on_startup=True,
+        startup_integrity_poll=True,
+        enable_unsolicited_on_startup=False,
+    )
+    connecting = asyncio.create_task(session.connect(settings, ()))
+    while not rig.ends:
+        await asyncio.sleep(0)
+    await rig.ends[-1].open()
+    responder = answer_requests(rig.peer, 2, {FunctionCode.DISABLE_UNSOLICITED: null_reply(IIN.NO_FUNC_CODE_SUPPORT)})
+    await connecting
+    requests = await responder
+    assert [FunctionCode(r[1]) for r in requests] == [FunctionCode.DISABLE_UNSOLICITED, FunctionCode.READ]
+    assert session.status.state is LinkState.ONLINE
+    assert any("disable unsolicited" in e.summary and e.error for e in rig.log.entries())
+
+
+async def test_new_connection_clears_points(rig: Rig) -> None:
+    cleared: list[bool] = []
+    session = rig.make()
+    session.on_points_cleared = lambda: cleared.append(True)
+    await rig.connect()
+
+    def reply(request: bytes) -> bytes:
+        return analog_response(seq=request[0] & 0x0F, fir=True, fin=True, con=False, index=4, value=7.5)
+
+    responder = answer_requests(rig.peer, 1, {FunctionCode.READ: reply})
+    await session.integrity_poll()
+    await responder
+    assert session.points.rows()
+    await session.disconnect()
+    await rig.connect()
+    assert session.points.rows() == [] and cleared == [True, True]
+
+
+async def test_protocol_fault_stays_online(rig: Rig) -> None:
+    session = await rig.connect()
+
+    def two_fragments(request: bytes) -> bytes:
+        # A control answer must fit one fragment; FIN clear breaks that rule.
+        return analog_response(seq=request[0] & 0x0F, fir=True, fin=False, con=True, index=0, value=0.0)
+
+    answer_requests(rig.peer, 1, {FunctionCode.DIRECT_OPERATE: two_fragments})
+    with pytest.raises(Exception):  # noqa: B017 - any runner error; the point is the state after it
+        await session.operate(ControlRequest(kind="crob", index=1, mode="direct"))
+    assert session.status.state is LinkState.ONLINE
+    assert not any(e.summary.startswith("link lost") for e in rig.log.entries())
+
+    async def answer_read() -> None:
+        while True:
+            [request] = await rig.peer.read_fragments(1)
+            if FunctionCode(request[1]) is FunctionCode.READ:
+                await rig.peer.send_fragment(null_reply()(request))
+                return
+
+    responder = asyncio.create_task(answer_read())
+    await session.class_poll(True, False, False)
+    await responder
+
+
+async def test_refused_read_is_reported(rig: Rig) -> None:
+    session = await rig.connect()
+    responder = answer_requests(rig.peer, 1, {FunctionCode.READ: null_reply(IIN.OBJECT_UNKNOWN)})
+    with pytest.raises(RequestRejectedError):
+        await session.range_read(99, 1, 0, 3)
+    await responder
+    assert session.status.state is LinkState.ONLINE
+    assert any("OBJECT_UNKNOWN" in e.summary and e.error for e in rig.log.entries())

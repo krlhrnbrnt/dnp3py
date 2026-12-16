@@ -19,6 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 
+from dnp3.core.crc import compute_crc
 from dnp3.datalink.frame import DataLinkFrame
 from dnp3.transport_io.channel import Channel, ChannelError, ChannelState, ChannelStatistics
 
@@ -94,8 +95,12 @@ class FrameSplitter:
             if len(self._buffer) < _HEADER_SIZE:
                 break
             length = self._buffer[2]
-            if length < _LENGTH_OVERHEAD:
-                out.append(self._junk(len(_START), time))
+            # Trust LENGTH only under a valid header CRC, as the master's parser does; otherwise a
+            # corrupted length would swallow the frames that follow it (IEEE 1815-2012 9.2.4).
+            header_crc = int.from_bytes(self._buffer[_HEADER_SIZE - _CRC_SIZE : _HEADER_SIZE], "little")
+            if length < _LENGTH_OVERHEAD or compute_crc(bytes(self._buffer[: _HEADER_SIZE - _CRC_SIZE])) != header_crc:
+                resync = self._buffer.find(_START, 1)
+                out.append(self._junk(resync if resync > 0 else _HEADER_SIZE, time))
                 continue
             size = _frame_size(length)
             if len(self._buffer) < size:

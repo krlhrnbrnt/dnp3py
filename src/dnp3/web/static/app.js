@@ -148,6 +148,13 @@ function handle(msg) {
       break;
     case "error":
       showBanner(msg.message);
+      // The table may show an edit the server refused; draw what the server holds.
+      if (msg.request_type === "scans") renderScans();
+      break;
+    case "points_cleared":
+      state.points.clear();
+      renderTabs();
+      renderPoints();
       break;
   }
 }
@@ -258,7 +265,10 @@ function scanList() {
 
 function editScan(index, change) {
   const scans = scanList();
-  scans[index] = { ...scans[index], ...change };
+  const scan = { ...scans[index], ...change };
+  // A range read needs a real group; group 0 is the server's "unset".
+  if (scan.kind === "range" && !(scan.group >= 1)) scan.group = 1;
+  scans[index] = scan;
   send({ type: "scans", scans });
 }
 
