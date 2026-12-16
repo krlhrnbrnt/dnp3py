@@ -242,6 +242,15 @@ log_date_format = "%H:%M:%S"
 
 The trace is meant to be read, not parsed: its format may change between releases.
 
+## Web master (browser GUI)
+
+`python -m dnp3.web` serves a browser page for exploratory testing of one
+outstation over TCP or UDP: configurable scans, manual reads, binary and analog
+controls, live point tables, and a frame log with each frame decoded layer by
+layer and downloadable for Wireshark. It needs the `web` extra
+(`pip install 'dnp3py[web]'`) and ships as a Docker image. The page has no
+login; run it only on a network you trust. See [Web master](docs/web-master.md).
+
 ## MESA IEEE 1815.2 Outstation
 
 The `dnp3.mesa` module is a DER-oriented outstation built on mesa-tool's
@@ -432,6 +441,7 @@ dnp3py/
 |   +-- mesa/           # MESA IEEE 1815.2 DER outstation
 |   |   +-- data/profiles/  # Bundled PicsProfile JSON files (full.json default)
 |   +-- transport_io/   # TCP/UDP/simulator channels
+|   +-- web/            # Browser GUI for the master (web extra)
 +-- tests/
     +-- unit/           # Unit tests
     +-- integration/    # Integration tests

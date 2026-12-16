@@ -1,0 +1,26 @@
+# The web master next to a simulated outstation. From the repository root:
+#   docker compose -f docker/web/compose.yaml up --build
+# Then open http://localhost:8080 and connect to host "outstation", port 20000.
+# Set DNP3_WEB_PORT to publish the page on another host port.
+name: dnp3py-web
+
+services:
+  web:
+    build:
+      context: ../..
+      dockerfile: docker/web/Dockerfile
+    image: dnp3py-web
+    ports:
+      - "${DNP3_WEB_PORT:-8080}:8080"
+    volumes:
+      - web-data:/data
+
+  outstation:
+    build:
+      context: ../..
+      dockerfile: docker/web/Dockerfile
+    image: dnp3py-web
+    command: ["python", "-m", "dnp3.mesa", "--host", "0.0.0.0", "--port", "20000", "--address", "10", "--master-address", "1"]
+
+volumes:
+  web-data:

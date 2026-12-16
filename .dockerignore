@@ -1,0 +1,14 @@
+.git
+.venv
+.superpowers
+.mypy_cache
+.ruff_cache
+.pytest_cache
+**/__pycache__
+dist
+build
+htmlcov
+dnp3-web-data
+tests
+docs
+fix-prompts
