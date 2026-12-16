@@ -1,0 +1,253 @@
+"""The web server: pages, websocket protocol, downloads."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from aiohttp import WSMsgType
+from aiohttp.test_utils import TestClient, TestServer
+
+from dnp3.core.enums import FunctionCode
+from dnp3.transport_io.channel import Channel
+from dnp3.transport_io.simulator import create_channel_pair
+from dnp3.web.server import create_app
+from dnp3.web.settings import ConnectionSettings
+from tests.unit.master.test_tcp_runner import (
+    MASTER_ADDR,
+    OUTSTATION_ADDR,
+    FakeOutstation,
+    analog_response,
+    answer_requests,
+)
+
+CONNECTION = {
+    "master_address": MASTER_ADDR,
+    "outstation_address": OUTSTATION_ADDR,
+    "response_timeout": 1.0,
+    "disable_unsolicited_on_startup": False,
+    "startup_integrity_poll": False,
+    "enable_unsolicited_on_startup": False,
+}
+
+
+class Peers:
+    def __init__(self) -> None:
+        self.peers: list[FakeOutstation] = []
+        self.opened = asyncio.Event()
+        self.tasks: list[asyncio.Future[None]] = []
+
+    def factory(self, settings: ConnectionSettings) -> Channel:
+        a, b = create_channel_pair()
+        self.peers.append(FakeOutstation(b))
+
+        async def open_far_end() -> None:
+            await b.open()
+            self.opened.set()
+
+        self.tasks.append(asyncio.ensure_future(open_far_end()))
+        return a
+
+
+@pytest.fixture
+def peers() -> Peers:
+    return Peers()
+
+
+@pytest.fixture
+async def client(tmp_path: Path, peers: Peers) -> AsyncIterator[TestClient]:
+    app = create_app(data_dir=tmp_path, channel_factory=peers.factory)
+    async with TestClient(TestServer(app)) as client:
+        yield client
+
+
+async def receive(ws: Any, kind: str, timeout: float = 3.0) -> dict[str, Any]:
+    """Read messages until one of `kind` arrives."""
+    deadline = asyncio.get_running_loop().time() + timeout
+    while True:
+        remaining = deadline - asyncio.get_running_loop().time()
+        msg = await asyncio.wait_for(ws.receive(), remaining)
+        assert msg.type is WSMsgType.TEXT, msg
+        data: dict[str, Any] = json.loads(msg.data)
+        if data["type"] == kind:
+            return data
+
+
+async def until_status(ws: Any, state: str) -> dict[str, Any]:
+    while True:
+        status = await receive(ws, "status")
+        if status["status"]["state"] == state:
+            return status
+
+
+async def connected(client: TestClient) -> Any:
+    ws = await client.ws_connect("/ws")
+    await receive(ws, "snapshot")
+    await ws.send_json({"type": "connect", "connection": CONNECTION})
+    await until_status(ws, "online")
+    return ws
+
+
+async def test_index_served(client: TestClient) -> None:
+    response = await client.get("/")
+    assert response.status == 200
+    assert "text/html" in response.headers["Content-Type"]
+
+
+async def test_static_js_served(client: TestClient) -> None:
+    response = await client.get("/static/app.js")
+    assert response.status == 200
+    assert "javascript" in response.headers["Content-Type"]
+    assert (await client.get("/static/../server.py")).status == 404
+    assert (await client.get("/static/nope.js")).status == 404
+
+
+async def test_snapshot_on_open(client: TestClient) -> None:
+    ws = await client.ws_connect("/ws")
+    snapshot = await receive(ws, "snapshot")
+    assert snapshot["status"]["state"] == "offline"
+    assert snapshot["settings"]["connection"]["port"] == 20000
+    assert [s["id"] for s in snapshot["scans"]] == ["integrity", "events"]
+    assert snapshot["points"] == [] and isinstance(snapshot["log"], list)
+    assert snapshot["warning"] is None
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "not json",
+        "[1]",
+        {"type": "nope"},
+        {"no": "type"},
+        {"type": "connect", "connection": {"port": 70000}},
+        {"type": "connect", "connection": {"outstation_address": 65520}},
+        {"type": "connect"},
+        {"type": "scans", "scans": [{"id": "a", "kind": "class1", "interval": 0}]},
+        {"type": "command", "kind": "crob", "index": -1, "mode": "direct"},
+        {"type": "command", "kind": "crob", "index": 1, "mode": "sideways"},
+        {"type": "command", "kind": "analog", "index": 1, "mode": "direct", "value": "x"},
+        {"type": "read", "kind": "range", "group": 30, "variation": 1, "start": 5, "stop": 4},
+        {"type": "read", "kind": "weird"},
+        {"type": "action", "name": "self_destruct"},
+        {"type": "log_page", "before": 10, "limit": 5000},
+        {"type": "frame", "number": "x"},
+        {"type": "read", "kind": "integrity"},
+    ],
+)
+async def test_bad_message_gets_error_and_socket_stays_open(client: TestClient, message: Any) -> None:
+    ws = await client.ws_connect("/ws")
+    await receive(ws, "snapshot")
+    if isinstance(message, str):
+        await ws.send_str(message)
+    else:
+        await ws.send_json(message)
+    error = await receive(ws, "error")
+    assert error["message"]
+    await ws.send_json({"type": "log_page", "before": 1, "limit": 10})
+    assert (await receive(ws, "log_page"))["entries"] == []
+
+
+async def test_connect_saves_settings(client: TestClient, tmp_path: Path) -> None:
+    await connected(client)
+    saved = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
+    assert saved["connection"]["outstation_address"] == OUTSTATION_ADDR
+
+
+async def test_two_sockets_both_get_status(client: TestClient) -> None:
+    other = await client.ws_connect("/ws")
+    await receive(other, "snapshot")
+    await connected(client)
+    await until_status(other, "online")
+
+
+async def test_integrity_read_pushes_points_and_log(client: TestClient, peers: Peers) -> None:
+    ws = await connected(client)
+
+    def reply(request: bytes) -> bytes:
+        return analog_response(seq=request[0] & 0x0F, fir=True, fin=True, con=False, index=2, value=4.5)
+
+    responder = answer_requests(peers.peers[-1], 1, {FunctionCode.READ: reply})
+    await ws.send_json({"type": "read", "kind": "integrity"})
+    points = await receive(ws, "points")
+    await responder
+    assert points["rows"][0]["index"] == 2 and points["rows"][0]["value"] == 4.5
+    log = await receive(ws, "log")
+    assert all({"number", "time", "kind", "direction", "length", "summary", "error"} <= set(e) for e in log["entries"])
+
+
+async def test_command_result_pushed(client: TestClient, peers: Peers) -> None:
+    ws = await connected(client)
+    await ws.send_json({"type": "command", "kind": "crob", "index": 1, "mode": "direct", "code": "latch_on"})
+    seen: dict[str, dict[str, Any]] = {}
+    while len(seen) < 2:
+        msg = json.loads((await asyncio.wait_for(ws.receive(), 4.0)).data)
+        if msg["type"] in ("command_result", "error"):
+            seen[msg["type"]] = msg
+    assert seen["command_result"]["result"]["error"]
+    assert seen["command_result"]["result"]["request"]["index"] == 1
+    assert seen["error"]["request_type"] == "command"
+
+
+async def test_frame_detail(client: TestClient) -> None:
+    ws = await connected(client)
+    await ws.send_json({"type": "log_page", "before": 1000, "limit": 100})
+    entries = (await receive(ws, "log_page"))["entries"]
+    frame = next(e for e in entries if e["kind"] == "frame")
+    await ws.send_json({"type": "frame", "number": frame["number"]})
+    detail = await receive(ws, "frame")
+    assert detail["number"] == frame["number"]
+    assert detail["hex"].startswith("05 64")
+    assert detail["tree"][0]["label"].startswith("Link:")
+
+
+async def test_download_text_and_pcap(client: TestClient) -> None:
+    await connected(client)
+    text = await client.get("/download/log.txt")
+    assert text.status == 200 and "attachment" in text.headers["Content-Disposition"]
+    assert "RESET_LINK_STATE" in await text.text()
+    pcap = await client.get("/download/log.pcap")
+    assert (await pcap.read())[:4] == bytes.fromhex("d4c3b2a1")
+
+
+async def test_download_pcap_before_any_connect(client: TestClient) -> None:
+    pcap = await client.get("/download/log.pcap")
+    assert pcap.status == 200
+
+
+async def test_scans_update_saved_and_pushed(client: TestClient, tmp_path: Path) -> None:
+    ws = await client.ws_connect("/ws")
+    await receive(ws, "snapshot")
+    await ws.send_json({"type": "scans", "scans": [{"id": "x", "kind": "class2", "interval": 30}]})
+    scans = await receive(ws, "scans")
+    assert [s["id"] for s in scans["scans"]] == ["x"] and scans["scans"][0]["due_in"] is None
+    saved = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
+    assert saved["scans"][0]["id"] == "x"
+
+
+async def test_log_clear(client: TestClient) -> None:
+    ws = await connected(client)
+    await ws.send_json({"type": "log_clear"})
+    await receive(ws, "log_cleared")
+    await ws.send_json({"type": "log_page", "before": 10_000, "limit": 100})
+    assert (await receive(ws, "log_page"))["entries"] == []
+
+
+async def test_disconnect(client: TestClient) -> None:
+    ws = await connected(client)
+    await ws.send_json({"type": "disconnect"})
+    status = await until_status(ws, "offline")
+    assert status["status"]["error"] is None
+
+
+async def test_corrupt_settings_file_starts_with_warning(tmp_path: Path, peers: Peers) -> None:
+    (tmp_path / "settings.json").write_text("{oops", encoding="utf-8")
+    app = create_app(data_dir=tmp_path, channel_factory=peers.factory)
+    async with TestClient(TestServer(app)) as client:
+        ws = await client.ws_connect("/ws")
+        snapshot = await receive(ws, "snapshot")
+        assert snapshot["warning"] and "settings.json" in snapshot["warning"]
+        assert any(e["error"] for e in snapshot["log"])
