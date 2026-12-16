@@ -5,6 +5,10 @@ shows the bytes that crossed the socket rather than a re-encoding of what the
 master meant to send. TCP delivers a byte stream, so `FrameSplitter` cuts it
 back into link frames; bytes that are not a frame are kept as junk rather than
 dropped, since junk on the wire is exactly what a tester needs to see.
+
+Once a read fails or reaches end of stream, the tap refuses further writes
+until it is reopened. A request queued behind the one that saw the failure
+would otherwise still go out on a link already known to be dead.
 """
 
 from __future__ import annotations
@@ -16,7 +20,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from dnp3.datalink.frame import DataLinkFrame
-from dnp3.transport_io.channel import Channel, ChannelState, ChannelStatistics
+from dnp3.transport_io.channel import Channel, ChannelError, ChannelState, ChannelStatistics
 
 logger = logging.getLogger(__name__)
 
@@ -132,6 +136,7 @@ class TapChannel:
         self._clock = clock
         self._tx = FrameSplitter(Direction.TX)
         self._rx = FrameSplitter(Direction.RX)
+        self._failure: str | None = None
 
     @property
     def inner(self) -> Channel:
@@ -160,6 +165,7 @@ class TapChannel:
         return address
 
     async def open(self) -> None:
+        self._failure = None
         self._tx.reset()
         self._rx.reset()
         await self._inner.open()
@@ -172,23 +178,39 @@ class TapChannel:
             self._emit(self._tx.flush(now) + self._rx.flush(now))
 
     async def read(self, max_bytes: int) -> bytes:
-        data = await self._inner.read(max_bytes)
+        try:
+            data = await self._inner.read(max_bytes)
+        except ChannelError as exc:
+            self._failure = str(exc) or "read failed"
+            raise
+        if not data:
+            self._failure = "end of stream"
         self._record(self._rx, data)
         return data
 
     async def read_exactly(self, num_bytes: int) -> bytes:
-        data = await self._inner.read_exactly(num_bytes)
+        try:
+            data = await self._inner.read_exactly(num_bytes)
+        except ChannelError as exc:
+            self._failure = str(exc) or "read failed"
+            raise
         self._record(self._rx, data)
         return data
 
     async def write(self, data: bytes) -> int:
+        self._refuse_if_failed()
         written = await self._inner.write(data)
         self._record(self._tx, data[:written])
         return written
 
     async def write_all(self, data: bytes) -> None:
+        self._refuse_if_failed()
         await self._inner.write_all(data)
         self._record(self._tx, data)
+
+    def _refuse_if_failed(self) -> None:
+        if self._failure is not None:
+            raise ChannelError(f"link failed: {self._failure}")
 
     def _record(self, splitter: FrameSplitter, data: bytes) -> None:
         if data:

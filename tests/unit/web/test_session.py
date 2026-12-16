@@ -1,0 +1,304 @@
+"""The web master's session against a fake outstation on a simulator channel."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass, field
+
+import pytest
+
+from dnp3.core.enums import CommandStatus, FunctionCode
+from dnp3.core.flags import IIN
+from dnp3.transport_io.channel import Channel, ChannelError
+from dnp3.transport_io.simulator import SimulatorChannel, create_channel_pair
+from dnp3.web.framelog import EntryKind, FrameLog
+from dnp3.web.frames import Direction
+from dnp3.web.points import PointRow, PointType
+from dnp3.web.scans import ScanState
+from dnp3.web.session import CommandResultRow, ControlRequest, LinkState, Session, SessionError, SessionStatus
+from dnp3.web.settings import ConnectionSettings, ScanKind, ScanSettings
+from tests.unit.master.test_tcp_runner import (
+    MASTER_ADDR,
+    OUTSTATION_ADDR,
+    FakeOutstation,
+    analog_response,
+    answer_requests,
+    echo_reply,
+    null_reply,
+    unsolicited_response,
+)
+
+QUIET = ConnectionSettings(
+    master_address=MASTER_ADDR,
+    outstation_address=OUTSTATION_ADDR,
+    response_timeout=1.0,
+    disable_unsolicited_on_startup=False,
+    startup_integrity_poll=False,
+    enable_unsolicited_on_startup=False,
+)
+
+
+class KillableChannel:
+    """A simulator end whose reads fail like a reset socket once `kill()` is called."""
+
+    def __init__(self, inner: SimulatorChannel) -> None:
+        self.inner = inner
+        self.killed = asyncio.Event()
+
+    def kill(self) -> None:
+        self.killed.set()
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self.inner, name)
+
+    async def read(self, max_bytes: int) -> bytes:
+        read = asyncio.ensure_future(self.inner.read(max_bytes))
+        killed = asyncio.ensure_future(self.killed.wait())
+        done, _ = await asyncio.wait({read, killed}, return_when=asyncio.FIRST_COMPLETED)
+        if read in done:
+            killed.cancel()
+            return read.result()
+        read.cancel()
+        read.add_done_callback(lambda task: task.cancelled() or task.exception())
+        raise ChannelError("Read failed: connection reset by peer")
+
+
+@dataclass
+class Rig:
+    log: FrameLog = field(default_factory=FrameLog)
+    statuses: list[SessionStatus] = field(default_factory=list)
+    points: list[PointRow] = field(default_factory=list)
+    scans: list[list[ScanState]] = field(default_factory=list)
+    commands: list[CommandResultRow] = field(default_factory=list)
+    peers: list[FakeOutstation] = field(default_factory=list)
+    ends: list[SimulatorChannel] = field(default_factory=list)
+    masters: list[KillableChannel] = field(default_factory=list)
+    session: Session | None = None
+
+    def factory(self, settings: ConnectionSettings) -> Channel:
+        a, b = create_channel_pair()
+        self.ends.append(b)
+        self.peers.append(FakeOutstation(b))
+        self.masters.append(KillableChannel(a))
+        return self.masters[-1]  # type: ignore[return-value]
+
+    @property
+    def peer(self) -> FakeOutstation:
+        return self.peers[-1]
+
+    def make(self, factory: Callable[[ConnectionSettings], Channel] | None = None) -> Session:
+        self.session = Session(
+            log=self.log,
+            on_status=self.statuses.append,
+            on_points=self.points.extend,
+            on_scans=self.scans.append,
+            on_command=self.commands.append,
+            channel_factory=factory or self.factory,
+        )
+        return self.session
+
+    async def connect(self, settings: ConnectionSettings = QUIET, scans: tuple[ScanSettings, ...] = ()) -> Session:
+        session = self.session or self.make()
+        before = len(self.ends)
+        connecting = asyncio.create_task(session.connect(settings, scans))
+        while len(self.ends) == before:
+            await asyncio.sleep(0)
+        await self.ends[-1].open()
+        await connecting
+        return session
+
+
+@pytest.fixture
+async def rig() -> AsyncIterator[Rig]:
+    rig = Rig()
+    yield rig
+    if rig.session is not None:
+        await rig.session.disconnect()
+
+
+async def test_connect_goes_online_and_logs(rig: Rig) -> None:
+    session = await rig.connect()
+    assert session.status.state is LinkState.ONLINE
+    assert session.status.error is None
+    assert any(e.summary.startswith("connected") for e in rig.log.entries())
+    assert [s.state for s in rig.statuses][:2] == [LinkState.CONNECTING, LinkState.ONLINE]
+    assert session.status.endpoints is not None and session.status.endpoints.transport == "tcp"
+
+
+async def test_open_failure_stays_offline_with_error(rig: Rig) -> None:
+    def broken(settings: ConnectionSettings) -> Channel:
+        raise ChannelError("connection refused")
+
+    session = rig.make(broken)
+    await session.connect(QUIET, ())
+    assert session.status.state is LinkState.OFFLINE
+    assert session.status.error is not None and "refused" in session.status.error
+    assert rig.log.entries()[-1].error
+
+
+async def test_connect_twice_refused(rig: Rig) -> None:
+    session = await rig.connect()
+    with pytest.raises(SessionError):
+        await session.connect(QUIET, ())
+
+
+async def test_rejected_startup_step_stays_online(rig: Rig) -> None:
+    session = rig.make()
+    settings = ConnectionSettings(
+        master_address=MASTER_ADDR,
+        outstation_address=OUTSTATION_ADDR,
+        response_timeout=1.0,
+        disable_unsolicited_on_startup=False,
+        startup_integrity_poll=False,
+        enable_unsolicited_on_startup=True,
+    )
+    connecting = asyncio.create_task(session.connect(settings, ()))
+    while not rig.ends:
+        await asyncio.sleep(0)
+    await rig.ends[-1].open()
+    answer_requests(rig.peer, 1, {FunctionCode.ENABLE_UNSOLICITED: null_reply(IIN.NO_FUNC_CODE_SUPPORT)})
+    await connecting
+    assert session.status.state is LinkState.ONLINE
+    assert any(e.error and e.kind is EntryKind.EVENT for e in rig.log.entries())
+
+
+async def test_integrity_poll_fills_points_and_iin(rig: Rig) -> None:
+    session = await rig.connect()
+
+    def reply(request: bytes) -> bytes:
+        data = bytearray(analog_response(seq=request[0] & 0x0F, fir=True, fin=True, con=False, index=4, value=7.5))
+        data[2] |= IIN.DEVICE_RESTART & 0xFF
+        return bytes(data)
+
+    responder = answer_requests(rig.peer, 1, {FunctionCode.READ: reply})
+    await session.integrity_poll()
+    await responder
+    assert [(r.type, r.index, r.value) for r in rig.points] == [(PointType.ANALOG_INPUT, 4, 7.5)]
+    assert rig.points[0].frame == rig.log.last_rx_number
+    assert "DEVICE_RESTART" in session.status.iin
+
+
+async def test_frames_logged_in_both_directions(rig: Rig) -> None:
+    session = await rig.connect()
+    responder = answer_requests(rig.peer, 1)
+    await session.class_poll(True, False, False)
+    await responder
+    frames = [e for e in rig.log.entries() if e.kind is EntryKind.FRAME]
+    assert {e.direction for e in frames} == {Direction.TX, Direction.RX}
+    assert any(e.summary.startswith("READ") for e in frames)
+
+
+async def test_range_read_and_utility_actions(rig: Rig) -> None:
+    session = await rig.connect()
+    responder = answer_requests(rig.peer, 4)
+    await session.range_read(30, 1, 0, 9)
+    await session.enable_unsolicited()
+    await session.disable_unsolicited()
+    await session.clear_restart()
+    requests = await responder
+    assert [FunctionCode(r[1]) for r in requests] == [
+        FunctionCode.READ,
+        FunctionCode.ENABLE_UNSOLICITED,
+        FunctionCode.DISABLE_UNSOLICITED,
+        FunctionCode.WRITE,
+    ]
+
+
+async def test_time_sync(rig: Rig) -> None:
+    session = await rig.connect()
+    responder = answer_requests(rig.peer, 2)
+    await session.time_sync()
+    requests = await responder
+    assert FunctionCode(requests[-1][1]) is FunctionCode.WRITE
+
+
+async def test_direct_operate_result_row(rig: Rig) -> None:
+    session = await rig.connect()
+    responder = answer_requests(rig.peer, 1, {FunctionCode.DIRECT_OPERATE: echo_reply(CommandStatus.SUCCESS)})
+    row = await session.operate(ControlRequest(kind="crob", index=3, mode="direct", code="trip"))
+    await responder
+    assert row.points == ((3, "SUCCESS", "SUCCESS"),) and row.error is None
+    assert rig.commands == [row]
+
+
+async def test_select_before_operate_analog(rig: Rig) -> None:
+    session = await rig.connect()
+    echo = echo_reply(CommandStatus.SUCCESS)
+    responder = answer_requests(rig.peer, 2, {FunctionCode.SELECT: echo, FunctionCode.OPERATE: echo})
+    row = await session.operate(ControlRequest(kind="analog", index=2, mode="sbo", value=12.0))
+    requests = await responder
+    assert [FunctionCode(r[1]) for r in requests] == [FunctionCode.SELECT, FunctionCode.OPERATE]
+    assert row.points[0][0] == 2
+
+
+async def test_failed_operate_emits_error_row(rig: Rig) -> None:
+    session = await rig.connect()
+    with pytest.raises(Exception, match=r"(?i)timeout|response"):
+        await session.operate(ControlRequest(kind="crob", index=1, mode="direct", code="pulse_on"))
+    assert rig.commands[-1].error
+
+
+async def test_link_drop_goes_offline_and_waiting_control_fails(rig: Rig) -> None:
+    session = await rig.connect()
+    poll = asyncio.create_task(session.integrity_poll())
+    await rig.peer.read_fragments(1)
+    operate = asyncio.create_task(session.operate(ControlRequest(kind="crob", index=1, mode="direct")))
+    await asyncio.sleep(0.05)
+    rig.masters[-1].kill()
+    results = await asyncio.gather(poll, operate, return_exceptions=True)
+    assert all(isinstance(r, Exception) for r in results)
+    assert session.status.state is LinkState.OFFLINE and session.status.error
+    assert any(e.summary.startswith("link lost") for e in rig.log.entries())
+    assert not any("DIRECT_OPERATE" in e.summary for e in rig.log.entries())
+
+    await rig.connect()
+    responder = answer_requests(rig.peer, 1)
+    await session.class_poll(True, True, True)
+    [request] = await responder
+    assert FunctionCode(request[1]) is FunctionCode.READ
+
+
+async def test_unsolicited_while_idle_updates_points_and_is_confirmed(rig: Rig) -> None:
+    await rig.connect()
+    await rig.peer.send_fragment(unsolicited_response(seq=0, index=9, value=1.5))
+    [confirm] = await rig.peer.read_fragments(1)
+    assert FunctionCode(confirm[1]) is FunctionCode.CONFIRM
+    assert [(r.index, r.source) for r in rig.points] == [(9, "unsolicited")]
+
+
+async def test_actions_refused_when_offline(rig: Rig) -> None:
+    session = rig.make()
+    with pytest.raises(SessionError):
+        await session.integrity_poll()
+    with pytest.raises(SessionError):
+        await session.operate(ControlRequest(kind="crob", index=1, mode="direct"))
+
+
+async def test_disconnect_then_connect_again(rig: Rig) -> None:
+    session = await rig.connect()
+    await session.disconnect()
+    assert session.status.state is LinkState.OFFLINE and session.status.error is None
+    assert rig.log.entries()[-1].summary == "disconnected"
+    await rig.connect()
+    assert session.status.state is LinkState.ONLINE
+
+
+async def test_scan_runs_while_connected_and_stops_on_disconnect(rig: Rig) -> None:
+    scan = ScanSettings("fast", ScanKind.CLASS1, 1.0)
+    session = await rig.connect(scans=(scan,))
+    responder = answer_requests(rig.peer, 1)
+    [request] = await asyncio.wait_for(responder, 3.0)
+    assert FunctionCode(request[1]) is FunctionCode.READ
+    await session.disconnect()
+    assert all(s.next_due is None for s in session.scheduler.states())
+
+
+async def test_set_scans_and_run_now(rig: Rig) -> None:
+    session = await rig.connect()
+    session.set_scans([ScanSettings("r", ScanKind.RANGE, 60.0, group=1, variation=2, start=0, stop=3)])
+    responder = answer_requests(rig.peer, 1)
+    await session.run_scan_now("r")
+    [request] = await responder
+    assert FunctionCode(request[1]) is FunctionCode.READ
+    assert session.scheduler.states()[0].last_result == "ok"

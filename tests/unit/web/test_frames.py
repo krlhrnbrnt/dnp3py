@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
+
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from dnp3.transport_io.channel import ChannelError
 from dnp3.transport_io.simulator import create_channel_pair
 from dnp3.web.frames import Direction, FrameSplitter, RawFrame, TapChannel
 from tests.unit.web.wire import link_frame, reset_link
@@ -142,3 +145,46 @@ def test_addresses_pass_through() -> None:
     tap = TapChannel(a, lambda frame: None)
     assert tap.local_address == getattr(a, "local_address", None)
     assert tap.remote_address is None
+
+
+class FailingRead:
+    """A channel whose reads fail or end, and which records writes."""
+
+    def __init__(self, result: bytes | Exception) -> None:
+        self.result = result
+        self.written: list[bytes] = []
+        self.is_open = True
+
+    async def open(self) -> None:
+        self.is_open = True
+
+    async def close(self) -> None:
+        self.is_open = False
+
+    async def read(self, max_bytes: int) -> bytes:
+        if isinstance(self.result, Exception):
+            raise self.result
+        return self.result
+
+    async def write(self, data: bytes) -> int:
+        self.written.append(data)
+        return len(data)
+
+    async def write_all(self, data: bytes) -> None:
+        self.written.append(data)
+
+
+@pytest.mark.parametrize("result", [ChannelError("reset by peer"), b""])
+async def test_no_writes_after_the_link_failed(result: bytes | Exception) -> None:
+    inner = FailingRead(result)
+    tap = TapChannel(inner, lambda frame: None)  # type: ignore[arg-type]
+    with contextlib.suppress(ChannelError):
+        await tap.read(1024)
+    with pytest.raises(ChannelError):
+        await tap.write(F1)
+    with pytest.raises(ChannelError):
+        await tap.write_all(F1)
+    assert inner.written == []
+    await tap.open()
+    await tap.write_all(F1)
+    assert inner.written == [F1]
