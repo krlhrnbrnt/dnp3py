@@ -55,12 +55,16 @@ class KillableChannel:
     async def read(self, max_bytes: int) -> bytes:
         read = asyncio.ensure_future(self.inner.read(max_bytes))
         killed = asyncio.ensure_future(self.killed.wait())
-        done, _ = await asyncio.wait({read, killed}, return_when=asyncio.FIRST_COMPLETED)
-        if read in done:
+        try:
+            await asyncio.wait({read, killed}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            # The runner cancels reads it gives up on; an orphaned inner read would swallow the next reply.
             killed.cancel()
+            if not read.done():
+                read.cancel()
+                read.add_done_callback(lambda task: task.cancelled() or task.exception())
+        if read.done() and not read.cancelled():
             return read.result()
-        read.cancel()
-        read.add_done_callback(lambda task: task.cancelled() or task.exception())
         raise ChannelError("Read failed: connection reset by peer")
 
 
