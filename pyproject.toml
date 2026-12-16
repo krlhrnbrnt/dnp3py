@@ -28,6 +28,10 @@ classifiers = [
     "Typing :: Typed",
 ]
 
+[project.optional-dependencies]
+# Browser GUI for the master (python -m dnp3.web).
+web = ["aiohttp>=3.9"]
+
 [dependency-groups]
 # Installed by default with `uv sync`. ruff is pinned to match .pre-commit-config.yaml;
 # update both together.
@@ -39,6 +43,7 @@ dev = [
     "mypy>=1.8",
     "ruff==0.15.18",
     "pre-commit>=4.0",
+    "aiohttp>=3.9",
 ]
 
 [tool.hatch.version]
