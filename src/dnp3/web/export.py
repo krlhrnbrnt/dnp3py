@@ -26,6 +26,9 @@ _TCP = 6
 _UDP = 17
 _TCP_PSH_ACK = 0x18
 _DONT_FRAGMENT = 0x4000
+_IPV4 = 4
+_WORD = 0xFFFF
+_MICROS = 1_000_000
 # RFC 5737 documentation addresses stand in for hosts that are not IPv4 literals.
 _MASTER_PLACEHOLDER = "192.0.2.1"
 _OUTSTATION_PLACEHOLDER = "192.0.2.2"
@@ -73,16 +76,16 @@ def _ipv4(host: str, placeholder: str) -> bytes:
         address = ipaddress.ip_address(host)
     except ValueError:
         address = ipaddress.ip_address(placeholder)
-    if address.version != 4:
+    if address.version != _IPV4:
         address = ipaddress.ip_address(placeholder)
     return address.packed
 
 
 def _checksum(header: bytes) -> int:
-    total = sum(struct.unpack(f">{len(header) // 2}H", header))
-    while total > 0xFFFF:
-        total = (total & 0xFFFF) + (total >> 16)
-    return ~total & 0xFFFF
+    total: int = sum(struct.unpack(f">{len(header) // 2}H", header))
+    while total > _WORD:
+        total = (total & _WORD) + (total >> 16)
+    return ~total & _WORD
 
 
 def _ip_packet(protocol: int, src: bytes, dst: bytes, body: bytes) -> bytes:
@@ -92,7 +95,10 @@ def _ip_packet(protocol: int, src: bytes, dst: bytes, body: bytes) -> bytes:
 
 
 def to_pcap(entries: Iterable[LogEntry], endpoints: Endpoints) -> bytes:
-    """Classic pcap of every frame entry. Transport checksums are left zero; Wireshark does not check them by default."""
+    """Classic pcap of every frame entry.
+
+    Transport checksums are left zero; Wireshark does not check them by default.
+    """
     out = bytearray(struct.pack("<IHHiIII", _PCAP_MAGIC, 2, 4, 0, 0, _SNAPLEN, _LINKTYPE_IPV4))
     master = (_ipv4(endpoints.master[0], _MASTER_PLACEHOLDER), endpoints.master[1])
     outstation = (_ipv4(endpoints.outstation[0], _OUTSTATION_PLACEHOLDER), endpoints.outstation[1])
@@ -122,8 +128,8 @@ def to_pcap(entries: Iterable[LogEntry], endpoints: Endpoints) -> bytes:
             body = struct.pack(">HHHH", src[1], dst[1], 8 + len(entry.data), 0)
             packet = _ip_packet(_UDP, src[0], dst[0], body + entry.data)
         seconds = int(entry.time)
-        micros = round((entry.time - seconds) * 1_000_000)
-        if micros >= 1_000_000:
+        micros = round((entry.time - seconds) * _MICROS)
+        if micros >= _MICROS:
             seconds, micros = seconds + 1, 0
         out += struct.pack("<IIII", seconds, micros, len(packet), len(packet)) + packet
     return bytes(out)
