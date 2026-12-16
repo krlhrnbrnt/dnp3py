@@ -1,2 +1,176 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>dnp3py master</title><link rel="stylesheet" href="/static/style.css"></head><body><script type="module" src="/static/app.js"></script></body></html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dnp3py master</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="banner" class="banner" hidden>
+  <span id="banner-text"></span>
+  <button type="button" id="banner-close" class="quiet" aria-label="Dismiss">Dismiss</button>
+</div>
+
+<header class="bar">
+  <form id="connect-form" class="row connection" autocomplete="off">
+    <span class="brand">dnp3py master</span>
+    <label>Link
+      <select id="transport" name="transport">
+        <option value="tcp">TCP</option>
+        <option value="udp">UDP</option>
+      </select>
+    </label>
+    <label>Outstation
+      <input id="host" name="host" required size="16" spellcheck="false">
+    </label>
+    <label>Port
+      <input id="port" name="port" type="number" min="1" max="65535" required class="num5">
+    </label>
+    <label>Master address
+      <input id="master-address" name="master_address" type="number" min="0" max="65519" required class="num5">
+    </label>
+    <label>Outstation address
+      <input id="outstation-address" name="outstation_address" type="number" min="0" max="65519" required class="num5">
+    </label>
+    <label>Timeout, s
+      <input id="response-timeout" name="response_timeout" type="number" min="0.1" max="60" step="0.1" required class="num4">
+    </label>
+    <label id="udp-local-port-label" hidden>Local UDP port
+      <input id="udp-local-port" name="udp_local_port" type="number" min="0" max="65535" class="num5">
+    </label>
+    <details class="startup">
+      <summary>On connect</summary>
+      <div class="startup-menu">
+        <label class="check"><input type="checkbox" id="disable-unsolicited-on-startup"> Disable unsolicited first</label>
+        <label class="check"><input type="checkbox" id="time-sync-on-startup"> Sync time</label>
+        <label class="check"><input type="checkbox" id="startup-integrity-poll"> Integrity poll</label>
+        <label class="check"><input type="checkbox" id="enable-unsolicited-on-startup"> Enable unsolicited</label>
+      </div>
+    </details>
+    <button type="submit" id="connect-button" class="primary">Connect</button>
+    <span id="link-state" class="state offline" role="status">Offline</span>
+    <span id="link-error" class="link-error"></span>
+  </form>
+
+  <div class="row actions">
+    <div class="group" role="group" aria-label="Reads">
+      <button type="button" data-read="integrity">Integrity poll</button>
+      <button type="button" data-read="class1">Class 1</button>
+      <button type="button" data-read="class2">Class 2</button>
+      <button type="button" data-read="class3">Class 3</button>
+    </div>
+    <form id="range-form" class="group range">
+      <label>Group <input id="range-group" type="number" min="1" max="255" value="30" required class="num3"></label>
+      <label>Var <input id="range-variation" type="number" min="0" max="255" value="0" required class="num3"></label>
+      <label>From <input id="range-start" type="number" min="0" max="65535" value="0" required class="num5"></label>
+      <label>To <input id="range-stop" type="number" min="0" max="65535" value="9" required class="num5"></label>
+      <button type="submit">Read range</button>
+    </form>
+    <div class="group" role="group" aria-label="Outstation actions">
+      <button type="button" data-action="enable_unsolicited">Enable unsolicited</button>
+      <button type="button" data-action="disable_unsolicited">Disable unsolicited</button>
+      <button type="button" data-action="time_sync">Sync time</button>
+      <button type="button" data-action="clear_restart">Clear restart</button>
+    </div>
+    <div id="iin" class="iin" aria-label="Internal indications"></div>
+  </div>
+
+  <details id="scans" class="scans">
+    <summary>Scans <span id="scan-summary" class="muted"></span></summary>
+    <table id="scan-table" class="grid scan-grid">
+      <thead><tr><th>Scan</th><th>Read</th><th>Every, s</th><th>On</th><th>Next in</th><th>Last run</th><th>Result</th><th></th></tr></thead>
+      <tbody id="scan-rows"></tbody>
+    </table>
+    <button type="button" id="scan-add" class="quiet">Add scan</button>
+  </details>
+</header>
+
+<main id="workspace" class="workspace">
+  <section class="upper" id="upper">
+    <section class="points" aria-label="Points">
+      <nav id="point-tabs" class="tabs" role="tablist"></nav>
+      <div class="scroll">
+        <table id="points-table" class="grid data">
+          <thead><tr><th class="r">Index</th><th class="r">Value</th><th>Flags</th><th>Time</th><th>Source</th><th>Object</th></tr></thead>
+          <tbody id="point-rows"></tbody>
+        </table>
+        <p id="points-empty" class="empty">No points yet. Run an integrity poll to see what the outstation reports.</p>
+      </div>
+    </section>
+
+    <section class="control" aria-label="Controls">
+      <form id="control-form" autocomplete="off">
+        <div class="seg" role="radiogroup" aria-label="Output type">
+          <label><input type="radio" name="kind" value="crob" checked> Binary output</label>
+          <label><input type="radio" name="kind" value="analog"> Analog output</label>
+        </div>
+        <label>Index <input id="control-index" type="number" min="0" max="65535" value="0" required class="num5"></label>
+        <div id="crob-fields" class="fields">
+          <label>Operation
+            <select id="control-code">
+              <option value="latch_on">Latch on</option>
+              <option value="latch_off">Latch off</option>
+              <option value="pulse_on">Pulse on</option>
+              <option value="pulse_off">Pulse off</option>
+              <option value="trip">Trip</option>
+              <option value="close">Close</option>
+            </select>
+          </label>
+          <label>On, ms <input id="control-on-time" type="number" min="0" max="4294967295" value="1000" class="num7"></label>
+          <label>Off, ms <input id="control-off-time" type="number" min="0" max="4294967295" value="1000" class="num7"></label>
+          <label>Count <input id="control-count" type="number" min="0" max="255" value="1" class="num3"></label>
+        </div>
+        <div id="analog-fields" class="fields" hidden>
+          <label>Value <input id="control-value" type="number" step="any" value="0" class="num7"></label>
+          <label>Sent as
+            <select id="control-variation">
+              <option value="1">32-bit integer</option>
+              <option value="2">16-bit integer</option>
+              <option value="3">32-bit float</option>
+              <option value="4">64-bit float</option>
+            </select>
+          </label>
+        </div>
+        <div class="seg" role="radiogroup" aria-label="Mode">
+          <label><input type="radio" name="mode" value="sbo" checked> Select, then operate</label>
+          <label><input type="radio" name="mode" value="direct"> Direct operate</label>
+        </div>
+        <button type="submit" class="primary">Send control</button>
+      </form>
+      <ol id="command-results" class="results" aria-label="Recent control results"></ol>
+    </section>
+  </section>
+
+  <div id="divider" class="divider" role="separator" aria-orientation="horizontal" tabindex="0" title="Drag to resize"></div>
+
+  <section class="log" aria-label="Frame log">
+    <div class="log-tools">
+      <div class="seg" role="radiogroup" aria-label="Direction">
+        <label><input type="radio" name="dir" value="all" checked> All</label>
+        <label><input type="radio" name="dir" value="TX"> Sent</label>
+        <label><input type="radio" name="dir" value="RX"> Received</label>
+      </div>
+      <input id="log-filter" type="search" placeholder="Filter summaries" spellcheck="false">
+      <button type="button" id="log-pause">Pause</button>
+      <button type="button" id="log-clear" class="quiet">Clear</button>
+      <span class="spacer"></span>
+      <a id="download-text" href="/download/log.txt" class="button quiet">Download text</a>
+      <a id="download-pcap" href="/download/log.pcap" class="button quiet">Download for Wireshark</a>
+    </div>
+    <div class="log-panes">
+      <div id="log-scroll" class="scroll log-list-wrap">
+        <table class="grid data log-table">
+          <thead><tr><th class="r">#</th><th>Time</th><th>Dir</th><th class="r">Bytes</th><th>Summary</th></tr></thead>
+          <tbody id="log-list"></tbody>
+        </table>
+      </div>
+      <div id="decode" class="scroll decode"><p class="empty">Select a frame to see its layers.</p></div>
+      <pre id="hex" class="scroll hex"></pre>
+    </div>
+  </section>
+</main>
+
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>

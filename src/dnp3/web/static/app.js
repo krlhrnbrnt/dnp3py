@@ -1,1 +1,592 @@
-// Placeholder; replaced by the browser UI.
+// Browser side of the dnp3py web master. The server owns all state; this file
+// renders what it sends and sends user actions back. Everything that came from
+// the outstation is inserted as text, never as markup.
+
+const $ = (id) => document.getElementById(id);
+
+const POINT_TABS = [
+  ["binary_input", "Binary in"],
+  ["double_bit", "Double-bit in"],
+  ["binary_output", "Binary out"],
+  ["analog_input", "Analog in"],
+  ["analog_output", "Analog out"],
+  ["counter", "Counters"],
+  ["frozen_counter", "Frozen counters"],
+  ["octet_string", "Octet strings"],
+];
+const SCAN_KINDS = [
+  ["integrity", "Integrity"],
+  ["class1", "Class 1"],
+  ["class2", "Class 2"],
+  ["class3", "Class 3"],
+  ["class123", "Class 1, 2, 3"],
+  ["range", "Range"],
+];
+// IIN2 bits say a request was not carried out or the device is unwell.
+const BAD_IIN = new Set([
+  "DEVICE_TROUBLE", "NO_FUNC_CODE_SUPPORT", "OBJECT_UNKNOWN", "PARAMETER_ERROR",
+  "EVENT_BUFFER_OVERFLOW", "ALREADY_EXECUTING", "CONFIG_CORRUPT",
+]);
+const BAD_FLAGS = new Set(["COMM_LOST", "REMOTE_FORCED", "LOCAL_FORCED", "OVER_RANGE", "REFERENCE_ERR", "RESTART"]);
+const MAX_LOG_ROWS = 5000;
+const MAX_RESULTS = 10;
+const PAGE = 500;
+
+const state = {
+  ws: null,
+  status: { state: "offline", error: null, iin: [] },
+  settings: null,
+  scans: [],
+  scansAt: 0,
+  points: new Map(),
+  tab: "analog_input",
+  log: [],
+  selected: null,
+  paused: false,
+  dir: "all",
+  filter: "",
+  loadingOlder: false,
+  noOlder: false,
+};
+
+// -- DOM helpers -------------------------------------------------------------
+
+function h(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs)) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key === "class") node.className = value;
+    else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else node.setAttribute(key, value === true ? "" : value);
+  }
+  for (const child of children.flat(Infinity)) {
+    if (child === null || child === undefined) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+function clock(seconds, withMillis = true) {
+  if (seconds === null || seconds === undefined) return "";
+  const date = new Date(seconds * 1000);
+  const text = date.toLocaleTimeString([], { hour12: false });
+  return withMillis ? `${text}.${String(date.getMilliseconds()).padStart(3, "0")}` : text;
+}
+
+function showBanner(message, kind = "error") {
+  $("banner-text").textContent = message;
+  $("banner").className = `banner ${kind === "warning" ? "warning" : ""}`;
+  $("banner").hidden = false;
+}
+
+// -- Socket ------------------------------------------------------------------
+
+function send(message) {
+  if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+    state.ws.send(JSON.stringify(message));
+  } else {
+    showBanner("The page lost its connection to the server. It reconnects every 2 seconds.");
+  }
+}
+
+function openSocket() {
+  const scheme = location.protocol === "https:" ? "wss" : "ws";
+  const ws = new WebSocket(`${scheme}://${location.host}/ws`);
+  state.ws = ws;
+  ws.addEventListener("message", (event) => handle(JSON.parse(event.data)));
+  ws.addEventListener("close", () => {
+    renderStatus({ state: "offline", error: "page disconnected from the server", iin: [] });
+    setTimeout(openSocket, 2000);
+  });
+}
+
+function handle(msg) {
+  switch (msg.type) {
+    case "snapshot":
+      state.settings = msg.settings;
+      fillConnectionForm(msg.settings.connection);
+      renderStatus(msg.status);
+      setScans(msg.scans);
+      state.points = new Map(msg.points.map((row) => [key(row), row]));
+      renderTabs();
+      renderPoints();
+      state.log = [];
+      state.noOlder = false;
+      appendLog(msg.log, true);
+      if (msg.warning) showBanner(msg.warning, "warning");
+      else $("banner").hidden = true;
+      break;
+    case "status":
+      renderStatus(msg.status);
+      break;
+    case "settings":
+      state.settings = msg.settings;
+      break;
+    case "scans":
+      setScans(msg.scans);
+      break;
+    case "points":
+      updatePoints(msg.rows);
+      break;
+    case "log":
+      appendLog(msg.entries, false);
+      break;
+    case "log_page":
+      prependLog(msg.entries);
+      break;
+    case "log_cleared":
+      state.log = [];
+      state.selected = null;
+      renderLog();
+      clearDetail();
+      break;
+    case "frame":
+      renderDetail(msg);
+      break;
+    case "command_result":
+      addResult(msg.result);
+      break;
+    case "error":
+      showBanner(msg.message);
+      break;
+  }
+}
+
+// -- Connection --------------------------------------------------------------
+
+const CHECKS = [
+  ["disable-unsolicited-on-startup", "disable_unsolicited_on_startup"],
+  ["time-sync-on-startup", "time_sync_on_startup"],
+  ["startup-integrity-poll", "startup_integrity_poll"],
+  ["enable-unsolicited-on-startup", "enable_unsolicited_on_startup"],
+];
+
+function fillConnectionForm(c) {
+  $("transport").value = c.transport;
+  $("host").value = c.host;
+  $("port").value = c.port;
+  $("master-address").value = c.master_address;
+  $("outstation-address").value = c.outstation_address;
+  $("response-timeout").value = c.response_timeout;
+  $("udp-local-port").value = c.udp_local_port;
+  for (const [id, name] of CHECKS) $(id).checked = c[name];
+  $("udp-local-port-label").hidden = c.transport !== "udp";
+}
+
+function readConnectionForm() {
+  const connection = {
+    transport: $("transport").value,
+    host: $("host").value.trim(),
+    port: Number($("port").value),
+    master_address: Number($("master-address").value),
+    outstation_address: Number($("outstation-address").value),
+    response_timeout: Number($("response-timeout").value),
+    udp_local_port: Number($("udp-local-port").value || 0),
+  };
+  for (const [id, name] of CHECKS) connection[name] = $(id).checked;
+  return connection;
+}
+
+function renderStatus(status) {
+  state.status = status;
+  const label = { offline: "Offline", connecting: "Connecting", online: "Online" }[status.state];
+  $("link-state").textContent = label;
+  $("link-state").className = `state ${status.state}`;
+  $("link-error").textContent = status.error ? status.error : "";
+  $("link-error").title = status.error || "";
+  const busy = status.state !== "offline";
+  $("connect-button").textContent = busy ? "Disconnect" : "Connect";
+  for (const field of $("connect-form").querySelectorAll("input, select")) field.disabled = busy;
+  const online = status.state === "online";
+  for (const button of document.querySelectorAll("[data-read], [data-action], #range-form button, #control-form button")) {
+    button.disabled = !online;
+  }
+  const iin = $("iin");
+  iin.replaceChildren(...status.iin.map((name) => h("span", { class: BAD_IIN.has(name) ? "bad" : "" }, name)));
+}
+
+$("transport").addEventListener("change", () => {
+  $("udp-local-port-label").hidden = $("transport").value !== "udp";
+});
+
+$("connect-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (state.status.state === "offline") send({ type: "connect", connection: readConnectionForm() });
+  else send({ type: "disconnect" });
+});
+
+// -- Reads and actions -------------------------------------------------------
+
+for (const button of document.querySelectorAll("[data-read]")) {
+  button.addEventListener("click", () => {
+    const which = button.dataset.read;
+    if (which === "integrity") send({ type: "read", kind: "integrity" });
+    else send({ type: "read", kind: "class", [`class_${which.slice(-1)}`]: true });
+  });
+}
+
+for (const button of document.querySelectorAll("[data-action]")) {
+  button.addEventListener("click", () => send({ type: "action", name: button.dataset.action }));
+}
+
+$("range-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  send({
+    type: "read",
+    kind: "range",
+    group: Number($("range-group").value),
+    variation: Number($("range-variation").value),
+    start: Number($("range-start").value),
+    stop: Number($("range-stop").value),
+  });
+});
+
+// -- Scans -------------------------------------------------------------------
+
+function setScans(scans) {
+  state.scans = scans;
+  state.scansAt = performance.now();
+  renderScans();
+}
+
+function scanList() {
+  return state.scans.map((s) => ({
+    id: s.id, kind: s.kind, interval: s.interval, enabled: s.enabled,
+    group: s.group, variation: s.variation, start: s.start, stop: s.stop,
+  }));
+}
+
+function editScan(index, change) {
+  const scans = scanList();
+  scans[index] = { ...scans[index], ...change };
+  send({ type: "scans", scans });
+}
+
+function numberCell(value, min, max, onChange, cls = "num5") {
+  return h("input", {
+    type: "number", min, max, value, class: cls,
+    onchange: (event) => onChange(Number(event.target.value)),
+  });
+}
+
+function renderScans() {
+  const rows = state.scans.map((scan, index) => {
+    const kind = h("select", { onchange: (e) => editScan(index, { kind: e.target.value }) },
+      SCAN_KINDS.map(([value, label]) => h("option", { value, selected: value === scan.kind }, label)));
+    const read = [kind];
+    if (scan.kind === "range") {
+      read.push(
+        " g", numberCell(scan.group || 1, 1, 255, (v) => editScan(index, { group: v }), "num3"),
+        " v", numberCell(scan.variation, 0, 255, (v) => editScan(index, { variation: v }), "num3"),
+        " ", numberCell(scan.start, 0, 65535, (v) => editScan(index, { start: v })),
+        "–", numberCell(scan.stop, 0, 65535, (v) => editScan(index, { stop: v })),
+      );
+    }
+    return h("tr", {},
+      h("td", {}, scan.id),
+      h("td", {}, read),
+      h("td", {}, numberCell(scan.interval, 1, 86400, (v) => editScan(index, { interval: v }))),
+      h("td", {}, h("input", { type: "checkbox", checked: scan.enabled, "aria-label": `Run ${scan.id}`,
+        onchange: (e) => editScan(index, { enabled: e.target.checked }) })),
+      h("td", { class: "countdown", "data-due": scan.due_in ?? "" }, ""),
+      h("td", {}, clock(scan.last_run, false)),
+      h("td", { class: scan.running ? "running" : "" },
+        scan.running ? "running" : (scan.last_result ?? "")),
+      h("td", {},
+        h("button", { type: "button", class: "quiet", disabled: state.status.state !== "online",
+          onclick: () => send({ type: "scan_now", id: scan.id }) }, "Run now"),
+        h("button", { type: "button", class: "quiet", onclick: () => {
+          const scans = scanList();
+          scans.splice(index, 1);
+          send({ type: "scans", scans });
+        } }, "Remove")),
+    );
+  });
+  $("scan-rows").replaceChildren(...rows);
+  const on = state.scans.filter((s) => s.enabled).length;
+  $("scan-summary").textContent = `${on} of ${state.scans.length} on`;
+  tickCountdowns();
+}
+
+function tickCountdowns() {
+  const elapsed = (performance.now() - state.scansAt) / 1000;
+  for (const cell of document.querySelectorAll("#scan-rows .countdown")) {
+    const due = cell.dataset.due;
+    cell.textContent = due === "" ? "" : `${Math.max(0, Number(due) - elapsed).toFixed(0)} s`;
+  }
+}
+setInterval(tickCountdowns, 1000);
+
+$("scan-add").addEventListener("click", () => {
+  const ids = new Set(state.scans.map((s) => s.id));
+  let n = 1;
+  while (ids.has(`scan-${n}`)) n += 1;
+  send({ type: "scans", scans: [...scanList(), { id: `scan-${n}`, kind: "class123", interval: 10, enabled: false }] });
+});
+
+// -- Points ------------------------------------------------------------------
+
+const key = (row) => `${row.type}:${row.index}`;
+
+function renderTabs() {
+  const counts = new Map();
+  for (const row of state.points.values()) counts.set(row.type, (counts.get(row.type) || 0) + 1);
+  $("point-tabs").replaceChildren(...POINT_TABS.map(([type, label]) => h("button", {
+    type: "button", role: "tab", "aria-selected": String(type === state.tab),
+    onclick: () => { state.tab = type; renderTabs(); renderPoints(); },
+  }, label, h("span", { class: "count" }, counts.get(type) || 0))));
+}
+
+function pointRow(row, flash) {
+  const pickable = row.type === "binary_output" || row.type === "analog_output" || row.frame !== null;
+  const tr = h("tr", { class: `${pickable ? "pick" : ""} ${flash ? "flash" : ""}`, "data-key": key(row),
+    onclick: () => pickPoint(row) },
+    h("td", { class: "r" }, row.index),
+    h("td", { class: "r" }, String(row.value)),
+    h("td", {}, row.flags.map((flag, i) => [i ? " " : "", h("span", { class: BAD_FLAGS.has(flag) ? "bad-flag" : "" }, flag)])),
+    h("td", { title: row.timestamp_quality }, row.timestamp ? clock(row.timestamp) : ""),
+    h("td", {}, row.source),
+    h("td", {}, row.group ? `g${row.group}v${row.variation}` : ""),
+  );
+  return tr;
+}
+
+function renderPoints() {
+  const rows = [...state.points.values()].filter((r) => r.type === state.tab).sort((a, b) => a.index - b.index);
+  $("point-rows").replaceChildren(...rows.map((row) => pointRow(row, false)));
+  $("points-empty").hidden = state.points.size > 0;
+}
+
+function updatePoints(rows) {
+  let newRows = false;
+  for (const row of rows) {
+    if (!state.points.has(key(row))) newRows = true;
+    state.points.set(key(row), row);
+  }
+  renderTabs();
+  if (newRows) {
+    renderPoints();
+    return;
+  }
+  for (const row of rows) {
+    if (row.type !== state.tab) continue;
+    const old = $("point-rows").querySelector(`tr[data-key="${CSS.escape(key(row))}"]`);
+    if (old) old.replaceWith(pointRow(row, row.changed));
+  }
+}
+
+function pickPoint(row) {
+  if (row.type === "binary_output" || row.type === "analog_output") {
+    const kind = row.type === "binary_output" ? "crob" : "analog";
+    $("control-form").querySelector(`input[name="kind"][value="${kind}"]`).checked = true;
+    showControlFields();
+    $("control-index").value = row.index;
+  }
+  if (row.frame !== null) selectEntry(row.frame, true);
+}
+
+// -- Controls ----------------------------------------------------------------
+
+function showControlFields() {
+  const kind = $("control-form").querySelector('input[name="kind"]:checked').value;
+  $("crob-fields").hidden = kind !== "crob";
+  $("analog-fields").hidden = kind !== "analog";
+}
+
+for (const radio of $("control-form").querySelectorAll('input[name="kind"]')) {
+  radio.addEventListener("change", showControlFields);
+}
+
+$("control-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const form = $("control-form");
+  const kind = form.querySelector('input[name="kind"]:checked').value;
+  const message = {
+    type: "command",
+    kind,
+    index: Number($("control-index").value),
+    mode: form.querySelector('input[name="mode"]:checked').value,
+  };
+  if (kind === "crob") {
+    Object.assign(message, {
+      code: $("control-code").value,
+      on_time: Number($("control-on-time").value),
+      off_time: Number($("control-off-time").value),
+      count: Number($("control-count").value),
+    });
+  } else {
+    Object.assign(message, { value: Number($("control-value").value), variation: Number($("control-variation").value) });
+  }
+  send(message);
+});
+
+function describeRequest(request) {
+  const mode = request.mode === "direct" ? "direct" : "select/operate";
+  if (request.kind === "crob") return `BO ${request.index} ${request.code.replace("_", " ")} (${mode})`;
+  return `AO ${request.index} = ${request.value} (${mode})`;
+}
+
+function addResult(result) {
+  const failed = result.error || result.points.some((p) => p.status !== "SUCCESS");
+  const outcome = result.error
+    ? result.error
+    : result.points.map((p) => `${p.index}: ${p.status === "SUCCESS" ? "success" : `${p.state} ${p.status}`}`).join(", ");
+  const item = h("li", { class: failed ? "failed" : "" },
+    h("span", { class: "when" }, clock(result.time, false)), describeRequest(result.request), h("br"), outcome);
+  const list = $("command-results");
+  list.prepend(item);
+  while (list.children.length > MAX_RESULTS) list.lastElementChild.remove();
+}
+
+// -- Frame log ---------------------------------------------------------------
+
+function visible(entry) {
+  if (state.dir !== "all" && entry.direction !== state.dir) return false;
+  return !state.filter || entry.summary.toLowerCase().includes(state.filter);
+}
+
+function logRow(entry) {
+  const cls = [
+    entry.kind === "event" ? "event" : (entry.direction || "").toLowerCase(),
+    entry.error ? "err" : "",
+    entry.kind === "frame" ? "pick" : "",
+    entry.number === state.selected ? "selected" : "",
+  ].join(" ");
+  return h("tr", { class: cls, "data-number": entry.number,
+    onclick: entry.kind === "frame" ? () => selectEntry(entry.number, false) : undefined },
+    h("td", { class: "r" }, entry.number),
+    h("td", {}, clock(entry.time)),
+    h("td", {}, entry.direction || ""),
+    h("td", { class: "r" }, entry.kind === "frame" ? entry.length : ""),
+    h("td", { title: entry.summary }, entry.summary),
+  );
+}
+
+function atBottom() {
+  const box = $("log-scroll");
+  return box.scrollHeight - box.scrollTop - box.clientHeight < 30;
+}
+
+function trim() {
+  if (state.log.length > MAX_LOG_ROWS) {
+    state.log.splice(0, state.log.length - MAX_LOG_ROWS);
+    state.noOlder = false;
+    return true;
+  }
+  return false;
+}
+
+function appendLog(entries, full) {
+  const follow = atBottom();
+  state.log.push(...entries);
+  const trimmed = trim();
+  if (full || trimmed) renderLog();
+  else if (!state.paused) $("log-list").append(...entries.filter(visible).map(logRow));
+  if (!state.paused && (follow || full)) $("log-scroll").scrollTop = $("log-scroll").scrollHeight;
+}
+
+function prependLog(entries) {
+  state.loadingOlder = false;
+  if (!entries.length) {
+    state.noOlder = true;
+    return;
+  }
+  const box = $("log-scroll");
+  const before = box.scrollHeight;
+  state.log.unshift(...entries);
+  $("log-list").prepend(...entries.filter(visible).map(logRow));
+  box.scrollTop += box.scrollHeight - before;
+}
+
+function renderLog() {
+  $("log-list").replaceChildren(...state.log.filter(visible).map(logRow));
+}
+
+$("log-scroll").addEventListener("scroll", () => {
+  const box = $("log-scroll");
+  if (box.scrollTop < 40 && !state.loadingOlder && !state.noOlder && state.log.length) {
+    state.loadingOlder = true;
+    send({ type: "log_page", before: state.log[0].number, limit: PAGE });
+  }
+});
+
+for (const radio of document.querySelectorAll('input[name="dir"]')) {
+  radio.addEventListener("change", () => { state.dir = radio.value; renderLog(); });
+}
+
+$("log-filter").addEventListener("input", () => {
+  state.filter = $("log-filter").value.trim().toLowerCase();
+  renderLog();
+});
+
+$("log-pause").addEventListener("click", () => {
+  state.paused = !state.paused;
+  $("log-pause").textContent = state.paused ? "Resume" : "Pause";
+  $("log-pause").setAttribute("aria-pressed", String(state.paused));
+  if (!state.paused) {
+    renderLog();
+    $("log-scroll").scrollTop = $("log-scroll").scrollHeight;
+  }
+});
+
+$("log-clear").addEventListener("click", () => send({ type: "log_clear" }));
+
+function selectEntry(number, scroll) {
+  state.selected = number;
+  for (const row of $("log-list").querySelectorAll("tr.selected")) row.classList.remove("selected");
+  const row = $("log-list").querySelector(`tr[data-number="${number}"]`);
+  if (row) {
+    row.classList.add("selected");
+    if (scroll) row.scrollIntoView({ block: "center" });
+  }
+  send({ type: "frame", number });
+}
+
+function treeNode(node, depth) {
+  if (!node.children.length) return h("li", { class: "leaf" }, node.label);
+  return h("li", {}, h("details", { open: depth < 3 }, h("summary", {}, node.label),
+    h("ul", {}, node.children.map((child) => treeNode(child, depth + 1)))));
+}
+
+function renderDetail(frame) {
+  $("decode").replaceChildren(h("ul", {}, frame.tree.map((node) => treeNode(node, 0))));
+  const entry = state.log.find((e) => e.number === frame.number);
+  const bytes = frame.hex ? frame.hex.split(" ") : [];
+  const lines = [];
+  for (let offset = 0; offset < bytes.length; offset += 16) {
+    lines.push(h("span", { class: "offset" }, offset.toString(16).padStart(4, "0")), "  ",
+      bytes.slice(offset, offset + 16).join(" "), "\n");
+  }
+  $("hex").className = `scroll hex ${entry && entry.direction ? entry.direction.toLowerCase() : ""}`;
+  $("hex").replaceChildren(...lines);
+}
+
+function clearDetail() {
+  $("decode").replaceChildren(h("p", { class: "empty" }, "Select a frame to see its layers."));
+  $("hex").replaceChildren();
+}
+
+// -- Layout ------------------------------------------------------------------
+
+$("banner-close").addEventListener("click", () => { $("banner").hidden = true; });
+
+$("divider").addEventListener("pointerdown", (event) => {
+  const upper = $("upper");
+  const top = upper.getBoundingClientRect().top;
+  const move = (e) => { upper.style.height = `${Math.max(120, e.clientY - top)}px`; };
+  const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); };
+  addEventListener("pointermove", move);
+  addEventListener("pointerup", up);
+  event.preventDefault();
+});
+
+$("divider").addEventListener("keydown", (event) => {
+  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+  const upper = $("upper");
+  const height = upper.getBoundingClientRect().height + (event.key === "ArrowDown" ? 24 : -24);
+  upper.style.height = `${Math.max(120, height)}px`;
+  event.preventDefault();
+});
+
+renderTabs();
+openSocket();
