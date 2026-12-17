@@ -484,11 +484,13 @@ function pickPoint(row) {
 
 function showControlFields() {
   const kind = $("control-form").querySelector('input[name="kind"]:checked').value;
-  $("crob-fields").hidden = kind !== "crob";
-  $("analog-fields").hidden = kind !== "analog";
-  $("octet-fields").hidden = kind !== "octet_string";
-  // A hidden required field would block submitting the other kinds.
-  $("control-text").required = kind === "octet_string";
+  // Disabled, not just hidden: browsers still validate hidden fields, so an invalid
+  // value left in another kind's field would block the send without showing why.
+  for (const [id, fieldKind] of [["crob-fields", "crob"], ["analog-fields", "analog"], ["octet-fields", "octet_string"]]) {
+    const group = $(id);
+    group.hidden = kind !== fieldKind;
+    for (const field of group.querySelectorAll("input, select")) field.disabled = kind !== fieldKind;
+  }
   // An octet string is written, not selected or operated.
   $("control-mode").hidden = kind === "octet_string";
   $("control-send").textContent = kind === "octet_string" ? "Write" : "Send control";
@@ -497,6 +499,7 @@ function showControlFields() {
 for (const radio of $("control-form").querySelectorAll('input[name="kind"]')) {
   radio.addEventListener("change", showControlFields);
 }
+showControlFields();
 
 $("control-form").addEventListener("submit", (event) => {
   event.preventDefault();

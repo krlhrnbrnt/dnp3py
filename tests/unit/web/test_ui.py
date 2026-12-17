@@ -69,3 +69,14 @@ def test_octet_string_control_present() -> None:
     assert re.search(r'id="control-text"[^>]*maxlength="255"', index)
     assert re.search(r'id="control-text"[^>]*pattern="\[ -~\]\+"', index)
     assert 'id="control-mode"' in index
+
+
+def test_inactive_control_fields_are_disabled() -> None:
+    # Browsers validate hidden fields but skip disabled ones: an invalid value left in a
+    # hidden field would otherwise block the send without showing why.
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    body = script[script.index("function showControlFields") :]
+    body = body[: body.index("\n}\n")]
+    assert ".disabled = " in body
+    for group in ("crob-fields", "analog-fields", "octet-fields"):
+        assert f'"{group}"' in body
