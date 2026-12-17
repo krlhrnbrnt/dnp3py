@@ -93,7 +93,9 @@ expected point set.
 Every profile point appears in its tab at once with its name, description (as
 a tooltip) and units, and shows "—" until the outstation reports it. A reported
 point the profile does not list is marked "not in profile". With a profile
-loaded, each tab counts its missing and extra points. Analog points with a
+loaded, each tab shows reported/expected profile points, such as `12/40`, and
+`+N` for reported points the profile does not list; hover the tab for the
+breakdown. Analog points with a
 scale factor or offset get a Scaled column (raw × scaleFactor + scaleOffset)
 next to the raw value, and binary points with state names show the name next
 to the value. Clicking a profile output fills in the control form even before

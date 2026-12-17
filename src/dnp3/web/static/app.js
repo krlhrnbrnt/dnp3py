@@ -449,15 +449,24 @@ function stateName(row, point) {
   return row.value ? point.state1 : point.state0;
 }
 
+// With a profile, a tab shows reported/expected profile points and +N for points the profile lacks.
+// Each is one short figure so that a profile with many unreported points keeps the strip on one row.
 function renderTabs() {
   $("point-tabs").replaceChildren(...POINT_TABS.map(([type, label]) => {
     const counts = tabCounts(type);
+    const expected = counts.total - counts.extra;
+    const reported = expected - counts.missing;
+    const figures = state.profileLoaded
+      ? [h("span", { class: counts.missing ? "count missing-count" : "count" }, `${reported}/${expected}`),
+        counts.extra ? h("span", { class: "count extra-count" }, `+${counts.extra}`) : ""]
+      : [h("span", { class: "count" }, counts.total)];
     return h("button", {
       type: "button", role: "tab", "aria-selected": String(type === state.tab),
+      title: state.profileLoaded
+        ? `${expected} in profile, ${reported} reported, ${counts.missing} missing, ${counts.extra} not in profile`
+        : null,
       onclick: () => { state.tab = type; renderTabs(); renderPoints(); },
-    }, label, h("span", { class: "count" }, counts.total),
-      counts.missing ? h("span", { class: "count missing-count" }, `${counts.missing} missing`) : "",
-      counts.extra ? h("span", { class: "count extra-count" }, `${counts.extra} extra`) : "");
+    }, label, ...figures);
   }));
 }
 

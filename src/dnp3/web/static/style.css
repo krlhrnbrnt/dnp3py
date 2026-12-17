@@ -257,7 +257,8 @@ details.align-end > .menu-panel { left: auto; right: 0; }
 .points .scroll { flex: 1; }
 
 .tabs-row { display: flex; align-items: flex-end; gap: 8px; padding: 6px 10px 0; border-bottom: 1px solid var(--line); background: var(--panel); }
-.tabs { display: flex; flex-wrap: wrap; gap: 2px; flex: 1; min-width: 0; }
+.tabs { display: flex; flex-wrap: nowrap; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+.tabs button { white-space: nowrap; flex: none; }
 .tabs button {
   border: 1px solid transparent;
   border-bottom: none;

@@ -189,3 +189,15 @@ def test_points_can_be_searched() -> None:
     body = script[script.index("function tabKeys") :]
     body = body[: body.index("\n}\n")]
     assert "matches(" in body
+
+
+def test_tab_counts_stay_compact() -> None:
+    # A profile with many unreported points must not make the tab strip wrap onto more rows.
+    script = read("app.js")
+    body = script[script.index("function renderTabs") :]
+    body = body[: body.index("\n}\n")]
+    assert "missing`" not in body and "extra`" not in body
+    assert "${reported}/${expected}" in body
+    assert "title:" in body
+    css = read("style.css")
+    assert re.search(r"\.tabs \{[^}]*flex-wrap: nowrap", css)
