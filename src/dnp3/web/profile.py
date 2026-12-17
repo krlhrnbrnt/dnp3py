@@ -4,10 +4,12 @@ Only part 5 of the profile, the data points list, is read: index, name,
 description, units, scaling and binary state names per point. Everything else
 in the document is ignored.
 
-The parser matches elements by local name and accepts a `dataPoint` either
-inside a `dataPoints` element or directly under its point-type section: schema
-versions use different namespace URIs, and tools that write profiles differ in
-where they put the points.
+The parser matches elements by local name and takes as points every element
+inside a `dataPoints` element, plus any `dataPoint` directly under its
+point-type section: schema versions use different namespace URIs and point
+element names (`dataPoint` in older versions, `binaryInput`, `analogInput` and
+so on in 2.11), and tools that write profiles differ in where they put the
+points.
 """
 
 from __future__ import annotations
@@ -131,13 +133,15 @@ def sorted_unique(points: list[ProfilePoint]) -> tuple[ProfilePoint, ...]:
 
 def _section_points(section: ET.Element, name: str, point_type: PointType) -> Iterator[ProfilePoint]:
     elements = [*_children(section, "dataPoint")]
+    # Every child of dataPoints is a point: older schemas call it dataPoint, 2.11 names it after the
+    # point type (binaryInput, analogInput, ...).
     for wrapper in _children(section, "dataPoints"):
-        elements.extend(_children(wrapper, "dataPoint"))
+        elements.extend(wrapper)
     seen: set[int] = set()
     for element in elements:
         fields = _fields(element)
         if "index" not in fields:
-            raise ProfileError(f"{name}: a dataPoint has no index")
+            raise ProfileError(f"{name}: a {_local(element.tag)} element has no index")
         index = check_index(name, fields["index"])
         if index in seen:
             raise ProfileError(f"{name}: index {index} appears twice")

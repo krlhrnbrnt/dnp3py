@@ -148,7 +148,7 @@ def _bi(points: str) -> bytes:
         (b"<DNP3DeviceProfileDocument>", "not valid XML"),
         (b"<other/>", "not a DNP3 device profile"),
         (b"<DNP3DeviceProfileDocument/>", "no dataPointsList"),
-        (_bi("<dataPoint><name>x</name></dataPoint>"), "binaryInputPoints: a dataPoint has no index"),
+        (_bi("<dataPoint><name>x</name></dataPoint>"), "binaryInputPoints: a dataPoint element has no index"),
         (_bi("<dataPoint><index>70000</index></dataPoint>"), "binaryInputPoints: index 70000"),
         (_bi("<dataPoint><index>-1</index></dataPoint>"), "binaryInputPoints: index -1"),
         (_bi("<dataPoint><index>x</index></dataPoint>"), "binaryInputPoints: index"),
@@ -258,3 +258,34 @@ def test_unsupported_encoding_declaration_is_a_profile_error(encoding: str) -> N
 
 def test_ten_megabytes_is_the_limit() -> None:
     assert MAX_PROFILE_BYTES == 10_000_000
+
+
+def test_type_named_point_elements() -> None:
+    # Schema 2.11 profiles name each point after its type instead of "dataPoint".
+    profile = parse_profile(
+        doc(
+            "<binaryInputPoints><configuration><pointListDefinition /></configuration><dataPoints>"
+            "<binaryInput><index>0</index><name>Breaker</name></binaryInput>"
+            "<binaryInput><index>1</index><name>Door</name></binaryInput>"
+            "</dataPoints></binaryInputPoints>"
+            "<analogInputPoints><dataPoints>"
+            "<analogInput><index>2</index><name>Volts</name><units>V</units></analogInput>"
+            "</dataPoints></analogInputPoints>"
+        ),
+        "x.xml",
+    )
+    assert [(p.type, p.index, p.name) for p in profile.points] == [
+        (PointType.BINARY_INPUT, 0, "Breaker"),
+        (PointType.BINARY_INPUT, 1, "Door"),
+        (PointType.ANALOG_INPUT, 2, "Volts"),
+    ]
+
+
+def test_point_element_without_index_is_named_in_the_error() -> None:
+    with pytest.raises(ProfileError, match="binaryInputPoints: a binaryInput element has no index"):
+        parse_profile(
+            doc(
+                "<binaryInputPoints><dataPoints><binaryInput><name>x</name></binaryInput></dataPoints></binaryInputPoints>"
+            ),
+            "x.xml",
+        )

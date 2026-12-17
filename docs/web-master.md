@@ -94,7 +94,9 @@ next to the raw value, and binary points with state names show the name next
 to the value. Clicking a profile output fills in the control form even before
 the outstation has reported it. "Clear profile" removes the profile.
 
-Only the data points list is read: per point, `index`, `name`, `description`,
+Only the data points list is read. Each element inside a list's `dataPoints` is
+a point (`dataPoint` in older schema versions, `binaryInput`, `analogInput` and
+so on in 2.11). From each point it reads `index`, `name`, `description`,
 `units`, `scaleFactor`, `scaleOffset`, `nameState0`, `nameState1`, and
 `frozenCounterExists` (which adds the point to the frozen counter tab). A file
 with a DOCTYPE, larger than 10 MB, or listing an index twice in one point list
