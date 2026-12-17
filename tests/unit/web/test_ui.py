@@ -88,6 +88,82 @@ def test_frame_log_can_be_collapsed() -> None:
     assert ".log-collapsed .log-panes" in css and ".log-collapsed .divider" in css
 
 
+def read(name: str) -> str:
+    return (STATIC / name).read_text(encoding="utf-8")
+
+
+def menu(index: str, menu_id: str) -> str:
+    """The markup of one `<details class="menu">`; menus never nest another `<details>`."""
+    start = index.index(f'<details id="{menu_id}" class="menu')
+    return index[start : index.index("</details>", start)]
+
+
+def test_connection_settings_sit_in_a_popover() -> None:
+    index = read("index.html")
+    popover = menu(index, "connection")
+    for element_id in (
+        "connect-form",
+        "transport",
+        "host",
+        "port",
+        "master-address",
+        "outstation-address",
+        "response-timeout",
+        "udp-local-port",
+        "disable-unsolicited-on-startup",
+        "time-sync-on-startup",
+        "startup-integrity-poll",
+        "enable-unsolicited-on-startup",
+        "connect-button",
+    ):
+        assert f'id="{element_id}"' in popover, element_id
+    outside = index.replace(popover, "")
+    assert 'id="link-summary"' in outside and 'id="disconnect-button"' in outside
+    script = read("app.js")
+    assert '$("disconnect-button").addEventListener("click"' in script
+    # The server refuses a connect while a link is up, so a reconnect disconnects first.
+    assert "pendingConnect" in script
+
+
+def test_reads_and_outstation_actions_sit_in_menus() -> None:
+    index = read("index.html")
+    reads = menu(index, "read-menu")
+    for which in ("class1", "class2", "class3"):
+        assert f'data-read="{which}"' in reads
+    assert 'id="range-form"' in reads
+    assert 'data-read="integrity"' in index.replace(reads, "")
+    actions = menu(index, "outstation-menu")
+    for name in ("enable_unsolicited", "disable_unsolicited", "time_sync", "clear_restart"):
+        assert f'data-action="{name}"' in actions
+    script = read("app.js")
+    assert "function closeMenus" in script and '"Escape"' in script
+
+
+def test_scans_open_from_a_chip() -> None:
+    scans = menu(read("index.html"), "scans")
+    assert 'id="scan-summary"' in scans[: scans.index("</summary>")]
+    assert 'id="scan-table"' in scans and 'id="scan-add"' in scans
+
+
+def test_profile_controls_share_the_tab_row() -> None:
+    index = read("index.html")
+    start = index.index('<div class="tabs-row">')
+    row = index[start : index.index('<div class="scroll">', start)]
+    assert 'id="point-tabs"' in row and 'id="profile-load"' in row and 'id="profile-name"' in row
+
+
+def test_select_before_operate_is_one_checkbox() -> None:
+    index = read("index.html")
+    assert re.search(r'<input type="checkbox" id="control-sbo" checked>', index)
+    assert 'name="mode"' not in index
+    assert '$("control-sbo").checked' in read("app.js")
+
+
+def test_frame_downloads_sit_in_an_export_menu() -> None:
+    export = menu(read("index.html"), "export-menu")
+    assert 'id="download-text"' in export and 'id="download-pcap"' in export
+
+
 def test_inactive_control_fields_are_disabled() -> None:
     # Browsers validate hidden fields but skip disabled ones: an invalid value left in a
     # hidden field would otherwise block the send without showing why.

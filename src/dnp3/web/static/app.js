@@ -34,6 +34,9 @@ const PAGE = 500;
 
 const state = {
   ws: null,
+  // Connection settings to send once the current link is down: the server refuses a connect
+  // while a link is up, so a reconnect disconnects first.
+  pendingConnect: null,
   status: { state: "offline", error: null, iin: [] },
   settings: null,
   scans: [],
@@ -98,6 +101,7 @@ function openSocket() {
   state.ws = ws;
   ws.addEventListener("message", (event) => handle(JSON.parse(event.data)));
   ws.addEventListener("close", () => {
+    state.pendingConnect = null;
     renderStatus({ state: "offline", error: "page disconnected from the server", iin: [] });
     setTimeout(openSocket, 2000);
   });
@@ -123,6 +127,7 @@ function handle(msg) {
       break;
     case "settings":
       state.settings = msg.settings;
+      renderLinkSummary();
       break;
     case "scans":
       setScans(msg.scans);
@@ -199,22 +204,41 @@ function readConnectionForm() {
   return connection;
 }
 
+function renderLinkSummary() {
+  const c = state.settings && state.settings.connection;
+  $("link-summary").textContent = !c || state.status.state === "offline" ? ""
+    : `${c.transport.toUpperCase()} ${c.host}:${c.port} · master ${c.master_address} → outstation ${c.outstation_address}`;
+}
+
 function renderStatus(status) {
+  const wasOffline = state.status.state === "offline";
   state.status = status;
   const label = { offline: "Offline", connecting: "Connecting", online: "Online" }[status.state];
   $("link-state").textContent = label;
   $("link-state").className = `state ${status.state}`;
   $("link-error").textContent = status.error ? status.error : "";
   $("link-error").title = status.error || "";
-  const busy = status.state !== "offline";
-  $("connect-button").textContent = busy ? "Disconnect" : "Connect";
-  for (const field of $("connect-form").querySelectorAll("input, select")) field.disabled = busy;
+  // Offline, the connection form lies open in the bar; with a link up it folds into a popover.
+  const offline = status.state === "offline";
+  $("bar").classList.toggle("offline", offline);
+  if (offline) $("connection").open = true;
+  else if (wasOffline) $("connection").open = false;
+  $("connect-button").textContent = offline ? "Connect" : "Reconnect";
+  $("connect-cancel").hidden = offline;
+  $("disconnect-button").hidden = offline;
+  renderLinkSummary();
   const online = status.state === "online";
   for (const button of document.querySelectorAll("[data-read], [data-action], #range-form button, #control-form button")) {
     button.disabled = !online;
   }
-  const iin = $("iin");
-  iin.replaceChildren(...status.iin.map((name) => h("span", { class: BAD_IIN.has(name) ? "bad" : "" }, name)));
+  $("iin").replaceChildren(...status.iin.map((name) => h("span", { class: BAD_IIN.has(name) ? "bad" : "" }, name)));
+  $("iin-label").hidden = status.iin.length === 0;
+  $("restart-hint").hidden = !status.iin.includes("DEVICE_RESTART");
+  if (offline && state.pendingConnect) {
+    const connection = state.pendingConnect;
+    state.pendingConnect = null;
+    send({ type: "connect", connection });
+  }
 }
 
 $("transport").addEventListener("change", () => {
@@ -223,9 +247,40 @@ $("transport").addEventListener("change", () => {
 
 $("connect-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  if (state.status.state === "offline") send({ type: "connect", connection: readConnectionForm() });
-  else send({ type: "disconnect" });
+  const connection = readConnectionForm();
+  if (state.status.state === "offline") {
+    send({ type: "connect", connection });
+  } else {
+    state.pendingConnect = connection;
+    send({ type: "disconnect" });
+  }
+  closeMenus();
 });
+
+$("connect-cancel").addEventListener("click", () => {
+  if (state.settings) fillConnectionForm(state.settings.connection);
+  closeMenus();
+});
+
+$("disconnect-button").addEventListener("click", () => {
+  state.pendingConnect = null;
+  send({ type: "disconnect" });
+});
+
+// -- Menus -------------------------------------------------------------------
+
+// Menus are <details> elements. Opening one closes the others; a click outside, Escape or
+// picking an item closes it. The connection form stays open while offline.
+function closeMenus(keep = null) {
+  for (const menu of document.querySelectorAll("details.menu[open]")) {
+    if (menu === keep || (menu.id === "connection" && state.status.state === "offline")) continue;
+    menu.open = false;
+  }
+}
+
+document.addEventListener("click", (event) => closeMenus(event.target.closest("details.menu")));
+document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeMenus(); });
+for (const item of document.querySelectorAll("details.menu .item")) item.addEventListener("click", () => closeMenus());
 
 // -- Reads and actions -------------------------------------------------------
 
@@ -318,17 +373,20 @@ function renderScans() {
     );
   });
   $("scan-rows").replaceChildren(...rows);
-  const on = state.scans.filter((s) => s.enabled).length;
-  $("scan-summary").textContent = `${on} of ${state.scans.length} on`;
   tickCountdowns();
 }
 
 function tickCountdowns() {
   const elapsed = (performance.now() - state.scansAt) / 1000;
+  const left = (due) => `${Math.max(0, due - elapsed).toFixed(0)} s`;
   for (const cell of document.querySelectorAll("#scan-rows .countdown")) {
     const due = cell.dataset.due;
-    cell.textContent = due === "" ? "" : `${Math.max(0, Number(due) - elapsed).toFixed(0)} s`;
+    cell.textContent = due === "" ? "" : left(Number(due));
   }
+  const on = state.scans.filter((s) => s.enabled);
+  const due = on.map((s) => s.due_in).filter((d) => d !== null && d !== undefined);
+  $("scan-summary").textContent = !state.scans.length ? "none"
+    : `${on.length} of ${state.scans.length} on${due.length ? ` · next in ${left(Math.min(...due))}` : ""}`;
 }
 setInterval(tickCountdowns, 1000);
 
@@ -444,6 +502,7 @@ function renderProfile(profile) {
   state.profileLoaded = Boolean(profile);
   $("profile-name").textContent = profile ? `${profile.source}: ${profile.points.length} points` : "";
   $("profile-clear").hidden = !profile;
+  $("profile-load").textContent = profile ? "Change" : "Load profile";
   renderTabs();
   renderPoints();
 }
@@ -509,7 +568,7 @@ $("control-form").addEventListener("submit", (event) => {
     type: "command",
     kind,
     index: Number($("control-index").value),
-    mode: form.querySelector('input[name="mode"]:checked').value,
+    mode: $("control-sbo").checked ? "sbo" : "direct",
   };
   if (kind === "crob") {
     Object.assign(message, {
@@ -539,7 +598,9 @@ function addResult(result) {
     ? result.error
     : result.points.map((p) => `${p.index}: ${p.status === "SUCCESS" ? "success" : `${p.state} ${p.status}`}`).join(", ");
   const item = h("li", { class: failed ? "failed" : "" },
-    h("span", { class: "when" }, clock(result.time, false)), describeRequest(result.request), h("br"), outcome);
+    h("span", { class: "when" }, clock(result.time, false)),
+    h("span", { class: "what" }, describeRequest(result.request)),
+    h("span", { class: "outcome" }, outcome));
   const list = $("command-results");
   list.prepend(item);
   while (list.children.length > MAX_RESULTS) list.lastElementChild.remove();
@@ -647,7 +708,6 @@ $("log-clear").addEventListener("click", () => send({ type: "log_clear" }));
 // Rows keep arriving while the panes are hidden, so showing them again lands on the newest.
 function setLogCollapsed(collapsed) {
   $("workspace").classList.toggle("log-collapsed", collapsed);
-  $("log-toggle").textContent = collapsed ? "Show frames" : "Hide frames";
   $("log-toggle").setAttribute("aria-expanded", String(!collapsed));
   localStorage.setItem("log-collapsed", collapsed ? "1" : "");
   if (!collapsed && !state.paused) $("log-scroll").scrollTop = $("log-scroll").scrollHeight;
