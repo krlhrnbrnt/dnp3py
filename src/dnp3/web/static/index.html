@@ -157,6 +157,7 @@
 
   <section class="log" aria-label="Frame log">
     <div class="log-tools">
+      <button type="button" id="log-toggle" class="quiet" aria-expanded="true" aria-controls="log-panes">Hide frames</button>
       <div class="seg" role="radiogroup" aria-label="Direction">
         <label><input type="radio" name="dir" value="all" checked> All</label>
         <label><input type="radio" name="dir" value="TX"> Sent</label>
@@ -169,7 +170,7 @@
       <a id="download-text" href="/download/log.txt" class="button quiet">Download text</a>
       <a id="download-pcap" href="/download/log.pcap" class="button quiet">Download for Wireshark</a>
     </div>
-    <div class="log-panes">
+    <div id="log-panes" class="log-panes">
       <div id="log-scroll" class="scroll log-list-wrap">
         <table class="grid data log-table">
           <thead><tr><th class="r">#</th><th>Time</th><th>Dir</th><th class="r">Bytes</th><th>Summary</th></tr></thead>

@@ -234,6 +234,11 @@ tr.flash { animation: flash 1.2s ease-out; }
 .spacer { flex: 1; }
 #log-pause[aria-pressed="true"] { background: var(--rx-soft); border-color: var(--rx); color: var(--rx); }
 
+/* Collapsed: only the toggle stays; flex-basis 0 overrides any height set by dragging the divider. */
+.log-collapsed .upper { flex: 1; }
+.log-collapsed .log { flex: none; min-height: 0; }
+.log-collapsed .divider, .log-collapsed .log-panes, .log-collapsed .log-tools > :not(#log-toggle) { display: none; }
+
 .log-panes { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 0.9fr); }
 .log-list-wrap { border-right: 1px solid var(--line); }
 .log-table td:nth-child(5) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 0; width: 100%; }

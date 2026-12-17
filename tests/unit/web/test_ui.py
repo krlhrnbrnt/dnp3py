@@ -78,6 +78,16 @@ def test_control_results_can_be_cleared() -> None:
     assert '$("results-clear").addEventListener("click"' in script
 
 
+def test_frame_log_can_be_collapsed() -> None:
+    index = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert re.search(r'<button type="button" id="log-toggle"[^>]*aria-expanded="true"', index)
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert '$("log-toggle").addEventListener("click"' in script
+    assert '"log-collapsed"' in script
+    css = (STATIC / "style.css").read_text(encoding="utf-8")
+    assert ".log-collapsed .log-panes" in css and ".log-collapsed .divider" in css
+
+
 def test_inactive_control_fields_are_disabled() -> None:
     # Browsers validate hidden fields but skip disabled ones: an invalid value left in a
     # hidden field would otherwise block the send without showing why.

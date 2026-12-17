@@ -644,6 +644,20 @@ $("log-pause").addEventListener("click", () => {
 
 $("log-clear").addEventListener("click", () => send({ type: "log_clear" }));
 
+// Rows keep arriving while the panes are hidden, so showing them again lands on the newest.
+function setLogCollapsed(collapsed) {
+  $("workspace").classList.toggle("log-collapsed", collapsed);
+  $("log-toggle").textContent = collapsed ? "Show frames" : "Hide frames";
+  $("log-toggle").setAttribute("aria-expanded", String(!collapsed));
+  localStorage.setItem("log-collapsed", collapsed ? "1" : "");
+  if (!collapsed && !state.paused) $("log-scroll").scrollTop = $("log-scroll").scrollHeight;
+}
+
+$("log-toggle").addEventListener("click", () => {
+  setLogCollapsed(!$("workspace").classList.contains("log-collapsed"));
+});
+setLogCollapsed(localStorage.getItem("log-collapsed") === "1");
+
 function selectEntry(number, scroll) {
   state.selected = number;
   for (const row of $("log-list").querySelectorAll("tr.selected")) row.classList.remove("selected");
