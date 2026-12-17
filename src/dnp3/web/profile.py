@@ -25,7 +25,7 @@ from typing import Any
 from dnp3.web.points import PointType
 from dnp3.web.settings import write_json_atomic
 
-MAX_PROFILE_BYTES = 2_000_000
+MAX_PROFILE_BYTES = 10_000_000
 MAX_INDEX = 65535
 
 _SECTIONS = {

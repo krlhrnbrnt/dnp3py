@@ -310,7 +310,8 @@ def b64(data: bytes) -> str:
 
 
 async def opened(client: TestClient) -> tuple[Any, dict[str, Any]]:
-    ws = await client.ws_connect("/ws")
+    # Browsers have no receive limit; the test client's 4 MiB default would refuse a large profile.
+    ws = await client.ws_connect("/ws", max_msg_size=0)
     return ws, await receive(ws, "snapshot")
 
 
@@ -370,7 +371,7 @@ async def test_profile_clear(client: TestClient, tmp_path: Path) -> None:
         {"type": "profile_load", "name": 3, "data": ""},
         {"type": "profile_load", "name": "", "data": ""},
         {"type": "profile_load", "name": "x.xml"},
-        {"type": "profile_load", "name": "x.xml", "data": "A" * 3_000_000},
+        {"type": "profile_load", "name": "x.xml", "data": "A" * 13_333_340},
     ],
 )
 async def test_bad_profile_keeps_current(client: TestClient, message: dict[str, Any]) -> None:
@@ -403,3 +404,22 @@ async def test_failed_profile_save_still_loads(tmp_path: Path, peers: Peers) -> 
         assert "profile" in (await receive(ws, "error"))["message"]
         _, snapshot = await opened(client)
         assert snapshot["profile"]["source"] == "dev.xml"
+
+
+def big_profile(points: int) -> bytes:
+    rows = "".join(
+        f"<dataPoint><index>{i}</index><name>Point {i}</name><description>{'d' * 100}</description></dataPoint>"
+        for i in range(points)
+    )
+    return (
+        "<DNP3DeviceProfileDocument><referenceDevice><dataPointsList><analogInputPoints><dataPoints>"
+        f"{rows}</dataPoints></analogInputPoints></dataPointsList></referenceDevice></DNP3DeviceProfileDocument>"
+    ).encode()
+
+
+async def test_profile_of_several_megabytes_loads(client: TestClient) -> None:
+    data = big_profile(40_000)
+    assert len(data) > 6_000_000  # its base64 is past aiohttp's default 4 MiB websocket message limit
+    ws, _ = await opened(client)
+    await ws.send_json({"type": "profile_load", "name": "big.xml", "data": b64(data)})
+    assert len((await receive(ws, "profile", timeout=30.0))["profile"]["points"]) == 40_000

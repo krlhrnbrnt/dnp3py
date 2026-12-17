@@ -72,6 +72,8 @@ _MAX_GROUP = 255
 _MAX_FILE_NAME = 255
 # Base64 grows data by 4/3; checking the text length first avoids decoding an oversized upload.
 _MAX_PROFILE_BASE64 = 4 * -(-MAX_PROFILE_BYTES // 3)
+# A profile upload is the largest message a browser sends; aiohttp's default 4 MiB limit would close the socket.
+_MAX_MESSAGE = _MAX_PROFILE_BASE64 + 64 * 1024
 _STATIC_TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css"}
 _CROB_CODES = ("latch_on", "latch_off", "pulse_on", "pulse_off", "trip", "close")
 _ACTIONS = ("enable_unsolicited", "disable_unsolicited", "time_sync", "clear_restart")
@@ -474,7 +476,7 @@ async def _websocket(request: web.Request) -> web.WebSocketResponse:
     origin = request.headers.get("Origin")
     if origin is not None and urlsplit(origin).netloc != request.host:
         raise web.HTTPForbidden(text="cross-origin websocket refused")
-    ws = web.WebSocketResponse(heartbeat=30.0)
+    ws = web.WebSocketResponse(heartbeat=30.0, max_msg_size=_MAX_MESSAGE)
     await ws.prepare(request)
     state.flush()
     # Join before the snapshot goes out: entries logged while it is sent then reach this tab too.

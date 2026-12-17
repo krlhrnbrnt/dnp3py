@@ -342,7 +342,7 @@ $("scan-add").addEventListener("click", () => {
 // -- Points ------------------------------------------------------------------
 
 const key = (row) => `${row.type}:${row.index}`;
-const MAX_PROFILE_BYTES = 2000000;
+const MAX_PROFILE_BYTES = 10000000;
 
 // Keys of a tab's rows: every profile point plus every reported point, by index.
 function tabKeys(type) {
@@ -457,7 +457,7 @@ $("profile-file").addEventListener("change", async () => {
   input.value = "";
   if (!file) return;
   if (file.size > MAX_PROFILE_BYTES) {
-    showBanner(`${file.name} is larger than 2 MB, too large for a device profile.`);
+    showBanner(`${file.name} is larger than 10 MB, too large for a device profile.`);
     return;
   }
   // Send the raw bytes so the server reads the file's own encoding declaration.

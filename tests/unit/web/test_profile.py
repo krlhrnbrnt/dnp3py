@@ -254,3 +254,7 @@ def test_unsupported_encoding_declaration_is_a_profile_error(encoding: str) -> N
     xml = f'<?xml version="1.0" encoding="{encoding}"?><DNP3DeviceProfileDocument/>'.encode("ascii")
     with pytest.raises(ProfileError, match="not valid XML"):
         parse_profile(xml, "x.xml")
+
+
+def test_ten_megabytes_is_the_limit() -> None:
+    assert MAX_PROFILE_BYTES == 10_000_000

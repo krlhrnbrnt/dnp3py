@@ -97,7 +97,7 @@ the outstation has reported it. "Clear profile" removes the profile.
 Only the data points list is read: per point, `index`, `name`, `description`,
 `units`, `scaleFactor`, `scaleOffset`, `nameState0`, `nameState1`, and
 `frozenCounterExists` (which adds the point to the frozen counter tab). A file
-with a DOCTYPE, larger than 2 MB, or listing an index twice in one point list
+with a DOCTYPE, larger than 10 MB, or listing an index twice in one point list
 is refused, and the current profile stays.
 
 **Controls.** CROB operations (latch on and off, pulse on and off, trip,
