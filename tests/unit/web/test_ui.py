@@ -145,11 +145,15 @@ def test_scans_open_from_a_chip() -> None:
     assert 'id="scan-table"' in scans and 'id="scan-add"' in scans
 
 
-def test_profile_controls_share_the_tab_row() -> None:
+def test_profile_controls_sit_in_a_menu() -> None:
     index = read("index.html")
+    profile = menu(index, "profile-menu")
+    assert 'id="profile-name"' in profile[: profile.index("</summary>")]
+    for element_id in ("profile-load", "profile-clear", "profile-file"):
+        assert f'id="{element_id}"' in profile, element_id
     start = index.index('<div class="tabs-row">')
     row = index[start : index.index('<div class="scroll">', start)]
-    assert 'id="point-tabs"' in row and 'id="profile-load"' in row and 'id="profile-name"' in row
+    assert "profile-" not in row
 
 
 def test_select_before_operate_is_one_checkbox() -> None:

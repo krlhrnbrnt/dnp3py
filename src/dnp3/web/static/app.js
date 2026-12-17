@@ -523,9 +523,10 @@ function updatePoints(rows) {
 function renderProfile(profile) {
   state.profile = new Map(profile ? profile.points.map((point) => [key(point), point]) : []);
   state.profileLoaded = Boolean(profile);
-  $("profile-name").textContent = profile ? `${profile.source}: ${profile.points.length} points` : "";
+  $("profile-name").textContent = profile ? profile.source : "";
+  $("profile-name").title = profile ? `${profile.source}: ${profile.points.length} points` : "";
   $("profile-clear").hidden = !profile;
-  $("profile-load").textContent = profile ? "Change" : "Load profile";
+  $("profile-load").textContent = profile ? "Change profile" : "Load profile";
   renderTabs();
   renderPoints();
 }

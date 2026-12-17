@@ -87,8 +87,9 @@ The search box narrows the tab to points whose index, profile name or
 description contains the text, ignoring case; while it holds text, each tab
 counts only its matching points.
 
-**Point profile.** "Load profile" reads the outstation's DNP3 Device Profile
-(the DNP3 XML schema file) and makes its point list the expected point set.
+**Point profile.** "Load profile" in the Profile menu reads the outstation's
+DNP3 Device Profile (the DNP3 XML schema file) and makes its point list the
+expected point set.
 Every profile point appears in its tab at once with its name, description (as
 a tooltip) and units, and shows "—" until the outstation reports it. A reported
 point the profile does not list is marked "not in profile". With a profile

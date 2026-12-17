@@ -272,9 +272,7 @@ details.align-end > .menu-panel { left: auto; right: 0; }
 .tabs .missing-count { color: var(--rx); }
 .tabs .extra-count { color: var(--error); }
 #point-search { width: 14em; margin-bottom: 4px; }
-.profile { display: flex; align-items: center; gap: 2px; padding-bottom: 4px; min-width: 0; }
-.profile button { font-size: 12px; color: var(--muted); padding: 2px 6px; }
-.profile-name { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 22em; margin-right: 4px; }
+.profile-name { display: inline-block; vertical-align: bottom; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 16em; }
 .grid.no-scaled .scaled, .grid.no-profile .profile-col { display: none; }
 .grid tbody tr.missing td { color: var(--muted); }
 .grid tbody tr.extra td.profile-col { color: var(--error); font-style: italic; }

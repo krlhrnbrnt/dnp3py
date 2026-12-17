@@ -101,6 +101,14 @@
         <button type="button" class="item" data-action="clear_restart">Clear restart <span id="restart-hint" class="hint bad" hidden>DEVICE_RESTART set</span></button>
       </div>
     </details>
+    <details id="profile-menu" class="menu">
+      <summary class="button">Profile <span id="profile-name" class="muted profile-name"></span><span class="chev" aria-hidden="true"></span></summary>
+      <div class="menu-panel" role="group" aria-label="Device profile">
+        <button type="button" id="profile-load" class="item">Load profile</button>
+        <button type="button" id="profile-clear" class="item" hidden>Clear profile</button>
+        <input type="file" id="profile-file" accept=".xml,text/xml,application/xml" hidden>
+      </div>
+    </details>
     <span class="spacer"></span>
     <span id="iin-label" class="sec" hidden>IIN</span>
     <div id="iin" class="iin" aria-label="Internal indications"></div>
@@ -113,12 +121,6 @@
       <div class="tabs-row">
         <nav id="point-tabs" class="tabs" role="tablist"></nav>
         <input id="point-search" type="search" placeholder="Search index or name" aria-label="Search points" spellcheck="false">
-        <div class="profile">
-          <span id="profile-name" class="profile-name"></span>
-          <button type="button" id="profile-load" class="quiet">Load profile</button>
-          <input type="file" id="profile-file" accept=".xml,text/xml,application/xml" hidden>
-          <button type="button" id="profile-clear" class="quiet" hidden>Clear</button>
-        </div>
       </div>
       <div class="scroll">
         <table id="points-table" class="grid data">
