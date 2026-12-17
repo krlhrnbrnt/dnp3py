@@ -237,6 +237,36 @@ async def test_select_before_operate_analog(rig: Rig) -> None:
     assert row.points[0][0] == 2
 
 
+async def test_octet_string_write_then_read_back(rig: Rig) -> None:
+    session = await rig.connect()
+    responder = answer_requests(rig.peer, 2)
+    row = await session.operate(ControlRequest(kind="octet_string", index=3, mode="direct", text="MyStation"))
+    requests = await responder
+    assert [FunctionCode(r[1]) for r in requests] == [FunctionCode.WRITE, FunctionCode.READ]
+    assert b"MyStation" in requests[0]
+    assert requests[1][2:4] == bytes([110, 0])  # g110v0
+    assert row.points == ((3, "SUCCESS", "SUCCESS"),) and row.error is None
+    assert rig.commands == [row]
+
+
+async def test_rejected_octet_string_write_reports_error_and_skips_read(rig: Rig) -> None:
+    session = await rig.connect()
+    responder = answer_requests(rig.peer, 1, {FunctionCode.WRITE: null_reply(IIN.PARAMETER_ERROR)})
+    with pytest.raises(RequestRejectedError):
+        await session.operate(ControlRequest(kind="octet_string", index=3, mode="direct", text="x"))
+    await responder
+    assert len(rig.commands) == 1 and rig.commands[0].error
+
+
+async def test_octet_string_read_back_timeout_keeps_success_row(rig: Rig) -> None:
+    session = await rig.connect()
+    responder = answer_requests(rig.peer, 1)  # answers the WRITE only
+    with pytest.raises(Exception, match=r"(?i)timeout|response"):
+        await session.operate(ControlRequest(kind="octet_string", index=3, mode="direct", text="x"))
+    await responder
+    assert [row.error for row in rig.commands] == [None]
+
+
 async def test_failed_operate_emits_error_row(rig: Rig) -> None:
     session = await rig.connect()
     with pytest.raises(Exception, match=r"(?i)timeout|response"):

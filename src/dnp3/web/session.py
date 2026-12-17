@@ -87,9 +87,12 @@ class SessionStatus:
 
 @dataclass(frozen=True)
 class ControlRequest:
-    """A control from the page: a CROB on a binary output or a value for an analog output."""
+    """A control from the page: a CROB, an analog output value, or an octet string to WRITE.
 
-    kind: Literal["crob", "analog"]
+    An octet string is written, not operated, so `mode` does not apply to it.
+    """
+
+    kind: Literal["crob", "analog", "octet_string"]
     index: int
     mode: Literal["direct", "sbo"]
     code: Literal["latch_on", "latch_off", "pulse_on", "pulse_off", "trip", "close"] = "latch_on"
@@ -98,11 +101,15 @@ class ControlRequest:
     count: int = 1
     value: float = 0.0
     variation: AnalogOutputVariation = AnalogOutputVariation.INT32
+    text: str = ""
 
 
 @dataclass(frozen=True)
 class CommandResultRow:
-    """Outcome of one control: per point (index, `CommandPointState` name, `CommandStatus` name), or an error."""
+    """Outcome of one control: per point (index, `CommandPointState` name, `CommandStatus` name), or an error.
+
+    An accepted octet string write reports its one point with state and status SUCCESS.
+    """
 
     time: float
     request: ControlRequest
@@ -306,6 +313,8 @@ class Session:
 
     async def operate(self, request: ControlRequest) -> CommandResultRow:
         """Send one control and report each point's result."""
+        if request.kind == "octet_string":
+            return await self._write_octet_string(request)
         builder = Master.command_builder(self._runner.master) if self._runner is not None else None
         try:
             if builder is None:
@@ -332,6 +341,21 @@ class Session:
             raise
         row = CommandResultRow(time.time(), request, self._point_results(result))
         self._on_command(row)
+        return row
+
+    async def _write_octet_string(self, request: ControlRequest) -> CommandResultRow:
+        index = request.index
+        data = request.text.encode("ascii")
+        try:
+            await self._call(f"write g110v{len(data)} index {index}", lambda r: r.write_octet_string(index, data))
+        except Exception as exc:
+            self._on_command(CommandResultRow(time.time(), request, (), _describe(exc)))
+            raise
+        row = CommandResultRow(time.time(), request, ((index, "SUCCESS", "SUCCESS"),))
+        self._on_command(row)
+        # A WRITE response carries no value, so read back what the outstation stored.
+        # A failed read-back does not undo the write; it is reported as its own error.
+        await self.range_read(110, 0, index, index)
         return row
 
     def set_scans(self, scans: Sequence[ScanSettings]) -> None:
