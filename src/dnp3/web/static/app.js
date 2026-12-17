@@ -543,7 +543,13 @@ function addResult(result) {
   const list = $("command-results");
   list.prepend(item);
   while (list.children.length > MAX_RESULTS) list.lastElementChild.remove();
+  $("results-clear").hidden = false;
 }
+
+$("results-clear").addEventListener("click", () => {
+  $("command-results").replaceChildren();
+  $("results-clear").hidden = true;
+});
 
 // -- Frame log ---------------------------------------------------------------
 

@@ -225,6 +225,7 @@ tr.flash { animation: flash 1.2s ease-out; }
 .results li { font: 12px/1.4 var(--mono); padding: 4px 6px; border-left: 3px solid var(--ok); background: var(--surface); }
 .results li.failed { border-color: var(--error); color: var(--error); }
 .results .when { color: var(--muted); margin-right: 6px; }
+.results-clear { margin-top: 6px; }
 
 /* Frame log */
 .log { flex: 1; min-height: 120px; display: flex; flex-direction: column; }

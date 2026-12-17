@@ -71,6 +71,13 @@ def test_octet_string_control_present() -> None:
     assert 'id="control-mode"' in index
 
 
+def test_control_results_can_be_cleared() -> None:
+    index = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert re.search(r'<button type="button" id="results-clear"[^>]*hidden', index)
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert '$("results-clear").addEventListener("click"' in script
+
+
 def test_inactive_control_fields_are_disabled() -> None:
     # Browsers validate hidden fields but skip disabled ones: an invalid value left in a
     # hidden field would otherwise block the send without showing why.
