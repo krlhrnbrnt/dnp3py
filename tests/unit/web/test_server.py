@@ -17,7 +17,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from dnp3.core.enums import FunctionCode
 from dnp3.transport_io.channel import Channel
 from dnp3.transport_io.simulator import create_channel_pair
-from dnp3.web.server import STATE, create_app
+from dnp3.web.server import STATE, control_from_message, create_app
 from dnp3.web.settings import ConnectionSettings
 from tests.unit.master.test_tcp_runner import (
     MASTER_ADDR,
@@ -132,6 +132,12 @@ async def test_snapshot_on_open(client: TestClient) -> None:
         {"type": "command", "kind": "crob", "index": -1, "mode": "direct"},
         {"type": "command", "kind": "crob", "index": 1, "mode": "sideways"},
         {"type": "command", "kind": "analog", "index": 1, "mode": "direct", "value": "x"},
+        {"type": "command", "kind": "octet_string", "index": 1},
+        {"type": "command", "kind": "octet_string", "index": 1, "text": 5},
+        {"type": "command", "kind": "octet_string", "index": 1, "text": ""},
+        {"type": "command", "kind": "octet_string", "index": 1, "text": "x" * 256},
+        {"type": "command", "kind": "octet_string", "index": 1, "text": "café"},
+        {"type": "command", "kind": "octet_string", "index": 1, "text": "a\nb"},
         {"type": "read", "kind": "range", "group": 30, "variation": 1, "start": 5, "stop": 4},
         {"type": "read", "kind": "weird"},
         {"type": "action", "name": "self_destruct"},
@@ -192,6 +198,15 @@ async def test_command_result_pushed(client: TestClient, peers: Peers) -> None:
     assert seen["command_result"]["result"]["error"]
     assert seen["command_result"]["result"]["request"]["index"] == 1
     assert seen["error"]["request_type"] == "command"
+
+
+def test_octet_string_command_parsed() -> None:
+    request = control_from_message({"kind": "octet_string", "index": 7, "text": "MyStation"})
+    assert (request.kind, request.index, request.text, request.mode) == ("octet_string", 7, "MyStation", "direct")
+
+
+def test_octet_string_of_255_characters_accepted() -> None:
+    assert len(control_from_message({"kind": "octet_string", "index": 0, "text": "x" * 255}).text) == 255
 
 
 async def test_frame_detail(client: TestClient) -> None:

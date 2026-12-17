@@ -26,6 +26,7 @@ from urllib.parse import urlsplit
 from aiohttp import WSMsgType, web
 
 from dnp3.master import AnalogOutputVariation
+from dnp3.master.master import OCTET_STRING_MAX_LENGTH
 from dnp3.web.decode import TreeNode
 from dnp3.web.export import Endpoints, to_pcap, to_text
 from dnp3.web.framelog import FrameLog, LogEntry
@@ -108,9 +109,20 @@ def _choice(msg: Mapping[str, Any], name: str, options: tuple[str, ...], default
 
 def control_from_message(msg: Mapping[str, Any]) -> ControlRequest:
     """Validate a `command` message into a `ControlRequest`."""
-    kind = _choice(msg, "kind", ("crob", "analog"))
-    mode = _choice(msg, "mode", ("direct", "sbo"))
+    kind = _choice(msg, "kind", ("crob", "analog", "octet_string"))
     index = _int(msg, "index", 0, _MAX_INDEX)
+    if kind == "octet_string":
+        text = msg.get("text")
+        # Printable ASCII only: one octet per character, and what is read back shows as the same text.
+        if not (
+            isinstance(text, str)
+            and 1 <= len(text) <= OCTET_STRING_MAX_LENGTH
+            and text.isascii()
+            and text.isprintable()
+        ):
+            raise MessageError(f"text must be 1 to {OCTET_STRING_MAX_LENGTH} printable ASCII characters")
+        return ControlRequest(kind="octet_string", index=index, mode="direct", text=text)
+    mode = _choice(msg, "mode", ("direct", "sbo"))
     if kind == "crob":
         return ControlRequest(
             kind="crob",
