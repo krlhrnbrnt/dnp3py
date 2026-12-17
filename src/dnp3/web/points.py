@@ -36,7 +36,7 @@ class PointRow:
     """One row of a point table.
 
     Attributes:
-        value: The value; a double-bit state name, or an octet string as hex.
+        value: The value; a double-bit state name, or an octet string as quoted text or hex.
         flags: Names of the set quality flags; empty when the variation carries none.
         timestamp: Event time as Unix seconds, or None.
         timestamp_quality: Name of the timestamp's `TimestampQuality`.
@@ -67,6 +67,17 @@ def _flag_names(quality: int, flags: type[IntFlag], header: HeaderInfo | None, i
     if header is not None and not header.flags_valid:
         return ()
     return tuple(str(flag.name) for flag in flags if flag.value & quality & ~ignore)
+
+
+def _octets(data: bytes) -> str:
+    """Quoted text when every octet is printable ASCII, else hex.
+
+    Group 110 carries arbitrary octets (IEEE 1815-2012 A.47), though devices
+    mostly put text there. The quotes tell text such as "01 02" apart from hex.
+    """
+    if data.isascii() and (text := data.decode("ascii")).isprintable():
+        return f'"{text}"'
+    return data.hex(" ")
 
 
 def _source(header: HeaderInfo | None, info: ResponseInfo) -> str:
@@ -149,7 +160,7 @@ class PointStore(DefaultSOEHandler):
         timestamp = None
         timestamp_quality = "INVALID"
         if isinstance(value, OctetStringValue):
-            rendered = value.value.hex(" ")
+            rendered = _octets(value.value)
         else:
             if isinstance(value, DoubleBitValue):
                 rendered = value.state.name

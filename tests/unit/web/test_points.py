@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+import pytest
+
 from dnp3.core.enums import FunctionCode
 from dnp3.core.flags import IIN, AnalogQuality, BinaryQuality, DoubleBitState
 from dnp3.master.double_bit import DoubleBitValue
@@ -97,6 +99,23 @@ def test_each_point_type() -> None:
     assert rows[PointType.DOUBLE_BIT].value == "ON"
     assert rows[PointType.OCTET_STRING].value == "01 ab"
     assert rows[PointType.OCTET_STRING].flags == ()
+
+
+@pytest.mark.parametrize(
+    ("data", "shown"),
+    [
+        (b"Test", '"Test"'),
+        (b"01 02", '"01 02"'),
+        (b"", '""'),
+        (b"Te\x00t", "54 65 00 74"),
+        (b"caf\xc3\xa9", "63 61 66 c3 a9"),
+        (b"\x7f", "7f"),
+    ],
+)
+def test_octet_string_shown_as_text_when_printable(data: bytes, shown: str) -> None:
+    rec = Recorder()
+    rec.store().on_octet_string([OctetStringValue(0, data, header=STATIC)], INFO)
+    assert rec.batches[0][0].value == shown
 
 
 def test_no_flags_when_variation_has_none() -> None:
