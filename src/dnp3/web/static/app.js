@@ -39,6 +39,9 @@ const state = {
   scans: [],
   scansAt: 0,
   points: new Map(),
+  profile: new Map(),
+  // A loaded profile may list no points; then every reported point is extra.
+  profileLoaded: false,
   tab: "analog_input",
   log: [],
   selected: null,
@@ -108,8 +111,7 @@ function handle(msg) {
       renderStatus(msg.status);
       setScans(msg.scans);
       state.points = new Map(msg.points.map((row) => [key(row), row]));
-      renderTabs();
-      renderPoints();
+      renderProfile(msg.profile);
       state.log = [];
       state.noOlder = false;
       appendLog(msg.log, true);
@@ -150,6 +152,9 @@ function handle(msg) {
       showBanner(msg.message);
       // The table may show an edit the server refused; draw what the server holds.
       if (msg.request_type === "scans") renderScans();
+      break;
+    case "profile":
+      renderProfile(msg.profile);
       break;
     case "points_cleared":
       state.points.clear();
@@ -337,40 +342,89 @@ $("scan-add").addEventListener("click", () => {
 // -- Points ------------------------------------------------------------------
 
 const key = (row) => `${row.type}:${row.index}`;
+const MAX_PROFILE_BYTES = 2000000;
 
-function renderTabs() {
-  const counts = new Map();
-  for (const row of state.points.values()) counts.set(row.type, (counts.get(row.type) || 0) + 1);
-  $("point-tabs").replaceChildren(...POINT_TABS.map(([type, label]) => h("button", {
-    type: "button", role: "tab", "aria-selected": String(type === state.tab),
-    onclick: () => { state.tab = type; renderTabs(); renderPoints(); },
-  }, label, h("span", { class: "count" }, counts.get(type) || 0))));
+// Keys of a tab's rows: every profile point plus every reported point, by index.
+function tabKeys(type) {
+  const indexes = new Map();
+  for (const [k, point] of state.profile) if (point.type === type) indexes.set(k, point.index);
+  for (const [k, row] of state.points) if (row.type === type) indexes.set(k, row.index);
+  return [...indexes].sort((a, b) => a[1] - b[1]).map(([k]) => k);
 }
 
-function pointRow(row, flash) {
-  const pickable = row.type === "binary_output" || row.type === "analog_output" || row.frame !== null;
-  const tr = h("tr", { class: `${pickable ? "pick" : ""} ${flash ? "flash" : ""}`, "data-key": key(row),
-    onclick: () => pickPoint(row) },
-    h("td", { class: "r" }, row.index),
-    h("td", { class: "r" }, String(row.value)),
-    h("td", {}, row.flags.map((flag, i) => [i ? " " : "", h("span", { class: BAD_FLAGS.has(flag) ? "bad-flag" : "" }, flag)])),
-    h("td", { title: row.timestamp_quality }, row.timestamp ? clock(row.timestamp) : ""),
-    h("td", {}, row.source),
-    h("td", {}, row.group ? `g${row.group}v${row.variation}` : ""),
+function tabCounts(type) {
+  let missing = 0;
+  let extra = 0;
+  for (const [k, point] of state.profile) if (point.type === type && !state.points.has(k)) missing += 1;
+  if (state.profileLoaded) {
+    for (const [k, row] of state.points) if (row.type === type && !state.profile.has(k)) extra += 1;
+  }
+  return { total: tabKeys(type).length, missing, extra };
+}
+
+const hasScaling = (point) => point && (point.scale_factor !== null || point.scale_offset !== null);
+
+function scaled(row, point) {
+  if (!row || !hasScaling(point) || typeof row.value !== "number") return "";
+  const value = row.value * (point.scale_factor ?? 1) + (point.scale_offset ?? 0);
+  // Trim binary floating point noise such as 0.30000000000000004.
+  return String(Number(value.toPrecision(12)));
+}
+
+function stateName(row, point) {
+  if (!row || !point || typeof row.value !== "boolean") return "";
+  return row.value ? point.state1 : point.state0;
+}
+
+function renderTabs() {
+  $("point-tabs").replaceChildren(...POINT_TABS.map(([type, label]) => {
+    const counts = tabCounts(type);
+    return h("button", {
+      type: "button", role: "tab", "aria-selected": String(type === state.tab),
+      onclick: () => { state.tab = type; renderTabs(); renderPoints(); },
+    }, label, h("span", { class: "count" }, counts.total),
+      counts.missing ? h("span", { class: "count missing-count" }, `${counts.missing} missing`) : "",
+      counts.extra ? h("span", { class: "count extra-count" }, `${counts.extra} extra`) : "");
+  }));
+}
+
+function pointRow(k, flash) {
+  const row = state.points.get(k);
+  const point = state.profile.get(k);
+  const { type, index } = row || point;
+  const output = type === "binary_output" || type === "analog_output";
+  const pickable = output || (row !== undefined && row.frame !== null);
+  const extra = row !== undefined && point === undefined && state.profileLoaded;
+  const classes = [pickable && "pick", flash && "flash", !row && "missing", extra && "extra"].filter(Boolean);
+  const named = stateName(row, point);
+  return h("tr", { class: classes.join(" "), "data-key": k,
+    onclick: () => pickPoint({ type, index, frame: row ? row.frame : null }) },
+    h("td", { class: "r" }, index),
+    h("td", { class: "profile-col", title: point ? point.description || null : null },
+      point ? point.name : extra ? "not in profile" : ""),
+    h("td", { class: "r" }, row ? String(row.value) : "—", named ? h("span", { class: "state" }, ` ${named}`) : ""),
+    h("td", { class: "r scaled" }, scaled(row, point)),
+    h("td", { class: "profile-col" }, point ? point.units : ""),
+    h("td", {}, row ? row.flags.map((flag, i) =>
+      [i ? " " : "", h("span", { class: BAD_FLAGS.has(flag) ? "bad-flag" : "" }, flag)]) : ""),
+    h("td", { title: row ? row.timestamp_quality : null }, row && row.timestamp ? clock(row.timestamp) : ""),
+    h("td", {}, row ? row.source : ""),
+    h("td", {}, row && row.group ? `g${row.group}v${row.variation}` : ""),
   );
-  return tr;
 }
 
 function renderPoints() {
-  const rows = [...state.points.values()].filter((r) => r.type === state.tab).sort((a, b) => a.index - b.index);
-  $("point-rows").replaceChildren(...rows.map((row) => pointRow(row, false)));
-  $("points-empty").hidden = state.points.size > 0;
+  $("point-rows").replaceChildren(...tabKeys(state.tab).map((k) => pointRow(k, false)));
+  const scaledTab = [...state.profile.values()].some((point) => point.type === state.tab && hasScaling(point));
+  $("points-table").classList.toggle("no-scaled", !scaledTab);
+  $("points-table").classList.toggle("no-profile", !state.profileLoaded);
+  $("points-empty").hidden = state.points.size > 0 || state.profile.size > 0;
 }
 
 function updatePoints(rows) {
   let newRows = false;
   for (const row of rows) {
-    if (!state.points.has(key(row))) newRows = true;
+    if (!state.points.has(key(row)) && !state.profile.has(key(row))) newRows = true;
     state.points.set(key(row), row);
   }
   renderTabs();
@@ -381,9 +435,39 @@ function updatePoints(rows) {
   for (const row of rows) {
     if (row.type !== state.tab) continue;
     const old = $("point-rows").querySelector(`tr[data-key="${CSS.escape(key(row))}"]`);
-    if (old) old.replaceWith(pointRow(row, row.changed));
+    if (old) old.replaceWith(pointRow(key(row), row.changed));
   }
 }
+
+function renderProfile(profile) {
+  state.profile = new Map(profile ? profile.points.map((point) => [key(point), point]) : []);
+  state.profileLoaded = Boolean(profile);
+  $("profile-name").textContent = profile ? `${profile.source}: ${profile.points.length} points` : "";
+  $("profile-clear").hidden = !profile;
+  renderTabs();
+  renderPoints();
+}
+
+$("profile-load").addEventListener("click", () => $("profile-file").click());
+
+$("profile-file").addEventListener("change", async () => {
+  const input = $("profile-file");
+  const file = input.files[0];
+  // Clearing the input lets the same file be picked again after it changes on disk.
+  input.value = "";
+  if (!file) return;
+  if (file.size > MAX_PROFILE_BYTES) {
+    showBanner(`${file.name} is larger than 2 MB, too large for a device profile.`);
+    return;
+  }
+  // Send the raw bytes so the server reads the file's own encoding declaration.
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  send({ type: "profile_load", name: file.name, data: btoa(binary) });
+});
+
+$("profile-clear").addEventListener("click", () => send({ type: "profile_clear" }));
 
 function pickPoint(row) {
   if (row.type === "binary_output" || row.type === "analog_output") {

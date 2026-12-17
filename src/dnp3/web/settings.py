@@ -216,14 +216,18 @@ def load_settings(path: Path) -> tuple[Settings, str | None]:
         return Settings(), f"ignored {path}: {exc}; using defaults"
 
 
-def save_settings(path: Path, settings: Settings) -> None:
+def write_json_atomic(path: Path, data: object) -> None:
     """Write atomically, so a crash mid-write leaves the old file intact."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    handle, temp = tempfile.mkstemp(dir=path.parent, prefix=".settings-", suffix=".json")
+    handle, temp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}-", suffix=".json")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as file:
-            json.dump(settings_to_dict(settings), file, indent=2)
+            json.dump(data, file, indent=2)
         os.replace(temp, path)
     except BaseException:
         Path(temp).unlink(missing_ok=True)
         raise
+
+
+def save_settings(path: Path, settings: Settings) -> None:
+    write_json_atomic(path, settings_to_dict(settings))

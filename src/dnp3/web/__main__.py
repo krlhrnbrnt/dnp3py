@@ -38,7 +38,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--data-dir",
         type=Path,
         default=Path(os.environ.get("DNP3_WEB_DATA", "dnp3-web-data")),
-        help="folder for settings.json (default $DNP3_WEB_DATA or ./dnp3-web-data)",
+        help="folder for settings.json and profile.json (default $DNP3_WEB_DATA or ./dnp3-web-data)",
     )
     parser.add_argument("--max-frames", type=_positive, default=50_000, help="frames kept in the log (default 50000)")
     return parser.parse_args(argv)

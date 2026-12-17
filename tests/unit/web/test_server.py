@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -299,3 +300,106 @@ async def test_connect_tells_browsers_to_clear_points(client: TestClient) -> Non
     await receive(ws, "snapshot")
     await ws.send_json({"type": "connect", "connection": CONNECTION})
     await receive(ws, "points_cleared")
+
+
+PROFILE_SAMPLE = Path(__file__).parent / "data" / "profile_sample.xml"
+
+
+def b64(data: bytes) -> str:
+    return base64.b64encode(data).decode("ascii")
+
+
+async def opened(client: TestClient) -> tuple[Any, dict[str, Any]]:
+    ws = await client.ws_connect("/ws")
+    return ws, await receive(ws, "snapshot")
+
+
+async def load_sample(ws: Any) -> dict[str, Any]:
+    await ws.send_json({"type": "profile_load", "name": "dev.xml", "data": b64(PROFILE_SAMPLE.read_bytes())})
+    return (await receive(ws, "profile"))["profile"]  # type: ignore[no-any-return]
+
+
+async def test_no_profile_in_first_snapshot(client: TestClient) -> None:
+    _, snapshot = await opened(client)
+    assert snapshot["profile"] is None
+
+
+async def test_profile_load_saved_and_broadcast(client: TestClient, tmp_path: Path) -> None:
+    ws1, _ = await opened(client)
+    ws2, _ = await opened(client)
+    for profile in (await load_sample(ws1), (await receive(ws2, "profile"))["profile"]):
+        assert profile["source"] == "dev.xml" and len(profile["points"]) == 8
+    assert (tmp_path / "profile.json").exists()
+
+
+@pytest.mark.parametrize("name", ["uploads/dev.xml", r"C:\x\dev.xml"])
+async def test_profile_load_keeps_only_the_file_name(client: TestClient, name: str) -> None:
+    ws, _ = await opened(client)
+    await ws.send_json({"type": "profile_load", "name": name, "data": b64(PROFILE_SAMPLE.read_bytes())})
+    assert (await receive(ws, "profile"))["profile"]["source"] == "dev.xml"
+
+
+async def test_profile_survives_restart_and_connect(tmp_path: Path, peers: Peers) -> None:
+    async with TestClient(TestServer(create_app(data_dir=tmp_path, channel_factory=peers.factory))) as client:
+        ws, _ = await opened(client)
+        await load_sample(ws)
+    async with TestClient(TestServer(create_app(data_dir=tmp_path, channel_factory=peers.factory))) as client:
+        await connected(client)
+        _, snapshot = await opened(client)
+        assert len(snapshot["profile"]["points"]) == 8
+
+
+async def test_profile_clear(client: TestClient, tmp_path: Path) -> None:
+    ws1, _ = await opened(client)
+    ws2, _ = await opened(client)
+    await load_sample(ws1)
+    await ws1.send_json({"type": "profile_clear"})
+    for ws in (ws1, ws2):
+        while (message := await receive(ws, "profile"))["profile"] is not None:
+            pass
+        assert message["profile"] is None
+    assert not (tmp_path / "profile.json").exists()
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        {"type": "profile_load", "name": "x.xml", "data": b64(b"<DNP3DeviceProf")},
+        {"type": "profile_load", "name": "x.xml", "data": b64(b"<other/>")},
+        {"type": "profile_load", "name": "x.xml", "data": "%%%"},
+        {"type": "profile_load", "name": 3, "data": ""},
+        {"type": "profile_load", "name": "", "data": ""},
+        {"type": "profile_load", "name": "x.xml"},
+        {"type": "profile_load", "name": "x.xml", "data": "A" * 3_000_000},
+    ],
+)
+async def test_bad_profile_keeps_current(client: TestClient, message: dict[str, Any]) -> None:
+    ws, _ = await opened(client)
+    await load_sample(ws)
+    await ws.send_json(message)
+    error = await receive(ws, "error")
+    assert error["message"] and error["request_type"] == "profile_load"
+    _, snapshot = await opened(client)
+    assert snapshot["profile"]["source"] == "dev.xml"
+
+
+async def test_corrupt_profile_file_warns(tmp_path: Path, peers: Peers) -> None:
+    (tmp_path / "profile.json").write_text("{oops", encoding="utf-8")
+    async with TestClient(TestServer(create_app(data_dir=tmp_path, channel_factory=peers.factory))) as client:
+        ws, snapshot = await opened(client)
+        assert snapshot["profile"] is None
+        assert "profile.json" in snapshot["warning"]
+        assert any("profile.json" in e["summary"] for e in snapshot["log"] if e["error"])
+        await load_sample(ws)
+        _, snapshot = await opened(client)
+        assert snapshot["warning"] is None
+
+
+async def test_failed_profile_save_still_loads(tmp_path: Path, peers: Peers) -> None:
+    (tmp_path / "profile.json").mkdir()
+    async with TestClient(TestServer(create_app(data_dir=tmp_path, channel_factory=peers.factory))) as client:
+        ws, _ = await opened(client)
+        await ws.send_json({"type": "profile_load", "name": "dev.xml", "data": b64(PROFILE_SAMPLE.read_bytes())})
+        assert "profile" in (await receive(ws, "error"))["message"]
+        _, snapshot = await opened(client)
+        assert snapshot["profile"]["source"] == "dev.xml"

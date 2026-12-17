@@ -29,7 +29,7 @@ Then open http://localhost:8080.
 |---|---|---|
 | `--host` | `0.0.0.0` | Address the page listens on. |
 | `--port` | `8080` | Port the page listens on. |
-| `--data-dir` | `$DNP3_WEB_DATA`, else `./dnp3-web-data` | Folder for `settings.json`. The image sets `/data`. |
+| `--data-dir` | `$DNP3_WEB_DATA`, else `./dnp3-web-data` | Folder for `settings.json` and `profile.json`. The image sets `/data`. |
 | `--max-frames` | `50000` | Frames and events kept in the log; the oldest are dropped. |
 
 ### Try it against a simulated outstation
@@ -83,6 +83,23 @@ reports. A row flashes when its value or flags change. Clicking a row selects
 the frame that last carried it. Clicking a binary or analog output fills in the
 control form.
 
+**Point profile.** "Load profile" reads the outstation's DNP3 Device Profile
+(the DNP3 XML schema file) and makes its point list the expected point set.
+Every profile point appears in its tab at once with its name, description (as
+a tooltip) and units, and shows "—" until the outstation reports it. A reported
+point the profile does not list is marked "not in profile". With a profile
+loaded, each tab counts its missing and extra points. Analog points with a
+scale factor or offset get a Scaled column (raw × scaleFactor + scaleOffset)
+next to the raw value, and binary points with state names show the name next
+to the value. Clicking a profile output fills in the control form even before
+the outstation has reported it. "Clear profile" removes the profile.
+
+Only the data points list is read: per point, `index`, `name`, `description`,
+`units`, `scaleFactor`, `scaleOffset`, `nameState0`, `nameState1`, and
+`frozenCounterExists` (which adds the point to the frozen counter tab). A file
+with a DOCTYPE, larger than 2 MB, or listing an index twice in one point list
+is refused, and the current profile stays.
+
 **Controls.** CROB operations (latch on and off, pulse on and off, trip,
 close) on binary outputs, or a value on an analog output in one of the four
 group 41 variations. Select-before-operate or direct operate. The result for
@@ -103,6 +120,7 @@ dissector decodes it without "Decode As". Hosts given by name appear as
 ## What is saved
 
 The connection settings and the scan table are saved to `settings.json` in the
-data folder. Point values and the log live in memory only; download the log to
+data folder. A loaded profile's points are saved to `profile.json` there and
+come back after a restart. Point values and the log live in memory only; download the log to
 keep it. If `settings.json` is unreadable, the page starts with defaults and
 says so.

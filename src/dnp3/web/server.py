@@ -9,6 +9,8 @@ socket stays open.
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import contextlib
 import json
 import logging
@@ -17,7 +19,7 @@ import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict, replace
 from importlib.resources import files
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -28,6 +30,15 @@ from dnp3.web.decode import TreeNode
 from dnp3.web.export import Endpoints, to_pcap, to_text
 from dnp3.web.framelog import FrameLog, LogEntry
 from dnp3.web.points import PointRow
+from dnp3.web.profile import (
+    MAX_PROFILE_BYTES,
+    PointProfile,
+    ProfileError,
+    load_profile,
+    parse_profile,
+    profile_to_dict,
+    save_profile,
+)
 from dnp3.web.scans import ScanState
 from dnp3.web.session import (
     ChannelFactory,
@@ -58,6 +69,9 @@ _MAX_INDEX = 65535
 _MAX_COUNT = 255
 _MAX_MILLIS = 0xFFFFFFFF
 _MAX_GROUP = 255
+_MAX_FILE_NAME = 255
+# Base64 grows data by 4/3; checking the text length first avoids decoding an oversized upload.
+_MAX_PROFILE_BASE64 = 4 * -(-MAX_PROFILE_BYTES // 3)
 _STATIC_TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css"}
 _CROB_CODES = ("latch_on", "latch_off", "pulse_on", "pulse_off", "trip", "close")
 _ACTIONS = ("enable_unsolicited", "disable_unsolicited", "time_sync", "clear_restart")
@@ -168,6 +182,8 @@ class WebState:
     def __init__(self, data_dir: Path, max_frames: int, channel_factory: ChannelFactory) -> None:
         self.path = data_dir / "settings.json"
         self.settings, self.warning = load_settings(self.path)
+        self.profile_path = data_dir / "profile.json"
+        self.profile, self.profile_warning = load_profile(self.profile_path)
         self.log = FrameLog(max_frames)
         self.sockets: set[web.WebSocketResponse] = set()
         self._points: dict[tuple[str, int], PointRow] = {}
@@ -186,8 +202,9 @@ class WebState:
         self.session.on_points_cleared = self._clear_points
         self.session.set_scans(self.settings.scans)
         self.log.subscribe(self._entries.append)
-        if self.warning is not None:
-            self.log.add_event(self.warning, time.time(), error=True)
+        for warning in (self.warning, self.profile_warning):
+            if warning is not None:
+                self.log.add_event(warning, time.time(), error=True)
 
     # -- lifecycle ------------------------------------------------------------
 
@@ -272,8 +289,25 @@ class WebState:
             "scans": self.scans_message()["scans"],
             "points": [_row(row) for row in self.session.points.rows()],
             "log": [_entry(entry) for entry in self.log.entries(limit=_SNAPSHOT_LOG)],
-            "warning": self.warning,
+            "profile": self._profile_dict(),
+            "warning": "; ".join(w for w in (self.warning, self.profile_warning) if w is not None) or None,
         }
+
+    def _profile_dict(self) -> dict[str, Any] | None:
+        return profile_to_dict(self.profile) if self.profile is not None else None
+
+    def set_profile(self, ws: web.WebSocketResponse, profile: PointProfile | None) -> None:
+        """Keep, save and broadcast the profile; a failed write is reported but the profile is still used."""
+        self.profile = profile
+        try:
+            save_profile(self.profile_path, profile)
+        except OSError as exc:
+            message = f"could not save the profile to {self.profile_path}: {exc}"
+            self.log.add_event(message, time.time(), error=True)
+            self.spawn(self._error(ws, None, MessageError(message)))
+        else:
+            self.profile_warning = None
+        self.broadcast({"type": "profile", "profile": self._profile_dict()})
 
     def save(self, ws: web.WebSocketResponse, settings: Settings) -> None:
         """Keep the settings and write them; a failed write is reported but does not stop the action."""
@@ -313,7 +347,7 @@ class WebState:
             action = handler(ws, msg)
             if action is not None:
                 self.spawn(self._run(ws, kind, action))
-        except (MessageError, SettingsError, SessionError, KeyError) as exc:
+        except (MessageError, SettingsError, ProfileError, SessionError, KeyError) as exc:
             await self._error(ws, msg_type, exc)
 
     async def _run(self, ws: web.WebSocketResponse, msg_type: str, action: Awaitable[Any]) -> None:
@@ -342,6 +376,8 @@ class WebState:
             "log_page": self._on_log_page,
             "frame": self._on_frame,
             "log_clear": self._on_log_clear,
+            "profile_load": self._on_profile_load,
+            "profile_clear": lambda ws, msg: self.set_profile(ws, None),
         }
 
     def _on_connect(self, ws: web.WebSocketResponse, msg: dict[str, Any]) -> Awaitable[None]:
@@ -389,6 +425,22 @@ class WebState:
         if entry is None:
             raise MessageError(f"frame {number} is no longer in the log")
         return ws.send_json({"type": "frame", "number": number, "tree": _tree(entry.tree), "hex": entry.data.hex(" ")})
+
+    def _on_profile_load(self, ws: web.WebSocketResponse, msg: dict[str, Any]) -> None:
+        name = msg.get("name")
+        if not isinstance(name, str) or not 1 <= len(name) <= _MAX_FILE_NAME:
+            raise MessageError(f"name must be a file name of 1 to {_MAX_FILE_NAME} characters")
+        data = msg.get("data")
+        if not isinstance(data, str):
+            raise MessageError("data must be the file in base64")
+        if len(data) > _MAX_PROFILE_BASE64:
+            raise MessageError(f"profile is larger than {MAX_PROFILE_BYTES // 1_000_000} MB")
+        try:
+            raw = base64.b64decode(data, validate=True)
+        except binascii.Error:
+            raise MessageError("data must be the file in base64") from None
+        # Browsers may send a full path; PureWindowsPath splits on both separators.
+        self.set_profile(ws, parse_profile(raw, PureWindowsPath(name).name))
 
     def _on_log_clear(self, ws: web.WebSocketResponse, msg: dict[str, Any]) -> None:
         self.log.clear()

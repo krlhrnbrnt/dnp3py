@@ -90,9 +90,15 @@
   <section class="upper" id="upper">
     <section class="points" aria-label="Points">
       <nav id="point-tabs" class="tabs" role="tablist"></nav>
+      <div class="profile-bar">
+        <button type="button" id="profile-load" class="quiet">Load profile</button>
+        <input type="file" id="profile-file" accept=".xml,text/xml,application/xml" hidden>
+        <span id="profile-name" class="profile-name"></span>
+        <button type="button" id="profile-clear" class="quiet" hidden>Clear profile</button>
+      </div>
       <div class="scroll">
         <table id="points-table" class="grid data">
-          <thead><tr><th class="r">Index</th><th class="r">Value</th><th>Flags</th><th>Time</th><th>Source</th><th>Object</th></tr></thead>
+          <thead><tr><th class="r">Index</th><th class="profile-col">Name</th><th class="r">Value</th><th class="r scaled">Scaled</th><th class="profile-col">Units</th><th>Flags</th><th>Time</th><th>Source</th><th>Object</th></tr></thead>
           <tbody id="point-rows"></tbody>
         </table>
         <p id="points-empty" class="empty">No points yet. Run an integrity poll to see what the outstation reports.</p>

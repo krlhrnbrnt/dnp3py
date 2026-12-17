@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<DNP3DeviceProfileDocument schemaVersion="2.08.00" xmlns="http://www.dnp3.org/DNP3/DeviceProfile/July2012">
+  <documentHeader>
+    <documentName>Sample outstation</documentName>
+    <name>Not a point</name>
+  </documentHeader>
+  <referenceDevice>
+    <dataPointsList>
+      <binaryInputPoints>
+        <configuration>
+          <pointListDefinition>
+            <fixed />
+          </pointListDefinition>
+        </configuration>
+        <dataPoints>
+          <dataPoint>
+            <index>0</index>
+            <name>Breaker 1 status</name>
+            <description>Main breaker</description>
+            <changeEventClass>1</changeEventClass>
+            <nameState0>Open</nameState0>
+            <nameState1>Closed</nameState1>
+          </dataPoint>
+          <dataPoint>
+            <index>1</index>
+            <name>Breaker 2 status</name>
+            <changeEventClass>1</changeEventClass>
+          </dataPoint>
+        </dataPoints>
+      </binaryInputPoints>
+      <doubleBitInputPoints>
+        <dataPoints />
+      </doubleBitInputPoints>
+      <binaryOutputPoints>
+        <dataPoints>
+          <dataPoint>
+            <index>0</index>
+            <name>Trip breaker 1</name>
+            <changeEventClass>none</changeEventClass>
+          </dataPoint>
+        </dataPoints>
+      </binaryOutputPoints>
+      <counterPoints>
+        <dataPoints>
+          <dataPoint>
+            <index>0</index>
+            <name>Energy</name>
+            <changeEventClass>3</changeEventClass>
+            <frozenCounterExists>true</frozenCounterExists>
+          </dataPoint>
+        </dataPoints>
+      </counterPoints>
+      <analogInputPoints>
+        <dataPoint>
+          <index>0</index>
+          <name>Bus voltage</name>
+          <changeEventClass>2</changeEventClass>
+          <scaleFactor>0.1</scaleFactor>
+          <scaleOffset>0</scaleOffset>
+          <units>kV</units>
+        </dataPoint>
+        <dataPoint>
+          <index>3</index>
+          <name>Feeder current</name>
+          <changeEventClass>2</changeEventClass>
+          <units>A</units>
+        </dataPoint>
+      </analogInputPoints>
+      <analogOutputPoints>
+        <dataPoints>
+          <dataPoint>
+            <index>0</index>
+            <name>Voltage setpoint</name>
+            <changeEventClass>none</changeEventClass>
+          </dataPoint>
+        </dataPoints>
+      </analogOutputPoints>
+    </dataPointsList>
+  </referenceDevice>
+</DNP3DeviceProfileDocument>

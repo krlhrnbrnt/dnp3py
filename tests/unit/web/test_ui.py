@@ -52,3 +52,12 @@ def test_wheel_includes_static(tmp_path: Path) -> None:
     [wheel] = tmp_path.glob("*.whl")
     names = zipfile.ZipFile(wheel).namelist()
     assert {"dnp3/web/static/index.html", "dnp3/web/static/app.js", "dnp3/web/static/style.css"} <= set(names)
+
+
+def test_profile_controls_present() -> None:
+    index = (STATIC / "index.html").read_text(encoding="utf-8")
+    for element_id in ("profile-load", "profile-clear", "profile-file", "profile-name"):
+        assert f'id="{element_id}"' in index
+    assert 'accept=".xml' in index
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert '"profile_load"' in script and '"profile_clear"' in script and 'case "profile"' in script
