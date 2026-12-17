@@ -173,3 +173,15 @@ def test_inactive_control_fields_are_disabled() -> None:
     assert ".disabled = " in body
     for group in ("crob-fields", "analog-fields", "octet-fields"):
         assert f'"{group}"' in body
+
+
+def test_points_can_be_searched() -> None:
+    index = read("index.html")
+    start = index.index('<div class="tabs-row">')
+    row = index[start : index.index('<div class="scroll">', start)]
+    assert re.search(r'<input id="point-search" type="search"', row)
+    script = read("app.js")
+    assert '$("point-search").addEventListener("input"' in script
+    body = script[script.index("function tabKeys") :]
+    body = body[: body.index("\n}\n")]
+    assert "matches(" in body

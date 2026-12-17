@@ -51,6 +51,7 @@ const state = {
   paused: false,
   dir: "all",
   filter: "",
+  search: "",
   loadingOlder: false,
   noOlder: false,
 };
@@ -402,20 +403,34 @@ $("scan-add").addEventListener("click", () => {
 const key = (row) => `${row.type}:${row.index}`;
 const MAX_PROFILE_BYTES = 10000000;
 
-// Keys of a tab's rows: every profile point plus every reported point, by index.
+// A point matches the search when its index, profile name or description contains the text.
+function matches(k, index) {
+  if (!state.search) return true;
+  const point = state.profile.get(k);
+  const text = point ? `${index}
+${point.name}
+${point.description}` : String(index);
+  return text.toLowerCase().includes(state.search);
+}
+
+// Keys of a tab's rows that match the search: every profile point plus every reported point, by index.
 function tabKeys(type) {
   const indexes = new Map();
   for (const [k, point] of state.profile) if (point.type === type) indexes.set(k, point.index);
   for (const [k, row] of state.points) if (row.type === type) indexes.set(k, row.index);
-  return [...indexes].sort((a, b) => a[1] - b[1]).map(([k]) => k);
+  return [...indexes].filter(([k, index]) => matches(k, index)).sort((a, b) => a[1] - b[1]).map(([k]) => k);
 }
 
 function tabCounts(type) {
   let missing = 0;
   let extra = 0;
-  for (const [k, point] of state.profile) if (point.type === type && !state.points.has(k)) missing += 1;
+  for (const [k, point] of state.profile) {
+    if (point.type === type && !state.points.has(k) && matches(k, point.index)) missing += 1;
+  }
   if (state.profileLoaded) {
-    for (const [k, row] of state.points) if (row.type === type && !state.profile.has(k)) extra += 1;
+    for (const [k, row] of state.points) {
+      if (row.type === type && !state.profile.has(k) && matches(k, row.index)) extra += 1;
+    }
   }
   return { total: tabKeys(type).length, missing, extra };
 }
@@ -472,12 +487,20 @@ function pointRow(k, flash) {
 }
 
 function renderPoints() {
-  $("point-rows").replaceChildren(...tabKeys(state.tab).map((k) => pointRow(k, false)));
+  const keys = tabKeys(state.tab);
+  $("point-rows").replaceChildren(...keys.map((k) => pointRow(k, false)));
   const scaledTab = [...state.profile.values()].some((point) => point.type === state.tab && hasScaling(point));
   $("points-table").classList.toggle("no-scaled", !scaledTab);
   $("points-table").classList.toggle("no-profile", !state.profileLoaded);
   $("points-empty").hidden = state.points.size > 0 || state.profile.size > 0;
+  $("points-no-match").hidden = !state.search || keys.length > 0;
 }
+
+$("point-search").addEventListener("input", () => {
+  state.search = $("point-search").value.trim().toLowerCase();
+  renderTabs();
+  renderPoints();
+});
 
 function updatePoints(rows) {
   let newRows = false;

@@ -112,6 +112,7 @@
     <section class="points" aria-label="Points">
       <div class="tabs-row">
         <nav id="point-tabs" class="tabs" role="tablist"></nav>
+        <input id="point-search" type="search" placeholder="Search index or name" aria-label="Search points" spellcheck="false">
         <div class="profile">
           <span id="profile-name" class="profile-name"></span>
           <button type="button" id="profile-load" class="quiet">Load profile</button>
@@ -124,6 +125,7 @@
           <thead><tr><th class="r">Index</th><th class="profile-col">Name</th><th class="r">Value</th><th class="r scaled">Scaled</th><th class="profile-col">Units</th><th>Flags</th><th>Time</th><th>Source</th><th>Object</th></tr></thead>
           <tbody id="point-rows"></tbody>
         </table>
+        <p id="points-no-match" class="empty" hidden>No points in this tab match the search.</p>
         <p id="points-empty" class="empty">No points yet. Run an integrity poll to see what the outstation reports.</p>
       </div>
     </section>

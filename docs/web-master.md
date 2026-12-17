@@ -83,6 +83,9 @@ reports. A row flashes when its value or flags change. Clicking a row selects
 the frame that last carried it. Clicking a binary or analog output or an octet
 string fills in the control form. An octet string made only of printable ASCII
 shows as quoted text, such as `"MyStation"`; any other shows as hex.
+The search box narrows the tab to points whose index, profile name or
+description contains the text, ignoring case; while it holds text, each tab
+counts only its matching points.
 
 **Point profile.** "Load profile" reads the outstation's DNP3 Device Profile
 (the DNP3 XML schema file) and makes its point list the expected point set.
