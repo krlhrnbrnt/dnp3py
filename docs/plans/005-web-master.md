@@ -138,6 +138,31 @@ carried that point.
 - My call: selecting a binary or analog output row in the points tables fills
   in the control form's index.
 
+#### Writing an octet string
+
+Intent: set a g110 octet string on the outstation under test, such as a station
+name ("MyStation"), and see what it stored. Text only for now; raw bytes (hex
+entry) are a non-goal until asked for.
+
+Approaches considered: (A) a third type in the control form, (B) editing the
+value in the point table, (C) a separate write panel. Karl picked A: it reuses
+the form and the result list; B only works for points already reported and has
+no place for a rejected write; C is extra screen space for one object kind.
+
+- Octet string is a third type next to binary output and analog output, with
+  index and a text field. The mode choice is hidden for it: g110 is set with a
+  plain WRITE (function code 2), not select or operate.
+- Text must be printable ASCII, 1 to 255 characters (the g110 variation is the
+  length, 1..255). The page rejects anything else before sending, and the
+  server checks again.
+- The result goes in the same list as controls: success, or the error (rejected
+  with the IIN bits the outstation set, timeout, link failure).
+- My call: after a successful write the master reads that one point back
+  (g110v0, start-stop range on the index), since a WRITE response carries no
+  value. The point table then shows what the outstation stored.
+- My call: selecting an octet string row in the points tables fills in the
+  index and selects the octet string type.
+
 ### Bottom half: frame log
 
 - Frame list: number, time (ms), direction (TX/RX), length, summary line
