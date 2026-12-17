@@ -61,3 +61,11 @@ def test_profile_controls_present() -> None:
     assert 'accept=".xml' in index
     script = (STATIC / "app.js").read_text(encoding="utf-8")
     assert '"profile_load"' in script and '"profile_clear"' in script and 'case "profile"' in script
+
+
+def test_octet_string_control_present() -> None:
+    index = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert 'name="kind" value="octet_string"' in index
+    assert re.search(r'id="control-text"[^>]*maxlength="255"', index)
+    assert re.search(r'id="control-text"[^>]*pattern="\[ -~\]\+"', index)
+    assert 'id="control-mode"' in index

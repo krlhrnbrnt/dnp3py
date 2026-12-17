@@ -470,8 +470,9 @@ $("profile-file").addEventListener("change", async () => {
 $("profile-clear").addEventListener("click", () => send({ type: "profile_clear" }));
 
 function pickPoint(row) {
-  if (row.type === "binary_output" || row.type === "analog_output") {
-    const kind = row.type === "binary_output" ? "crob" : "analog";
+  const kinds = { binary_output: "crob", analog_output: "analog", octet_string: "octet_string" };
+  if (Object.hasOwn(kinds, row.type)) {
+    const kind = kinds[row.type];
     $("control-form").querySelector(`input[name="kind"][value="${kind}"]`).checked = true;
     showControlFields();
     $("control-index").value = row.index;
@@ -485,6 +486,12 @@ function showControlFields() {
   const kind = $("control-form").querySelector('input[name="kind"]:checked').value;
   $("crob-fields").hidden = kind !== "crob";
   $("analog-fields").hidden = kind !== "analog";
+  $("octet-fields").hidden = kind !== "octet_string";
+  // A hidden required field would block submitting the other kinds.
+  $("control-text").required = kind === "octet_string";
+  // An octet string is written, not selected or operated.
+  $("control-mode").hidden = kind === "octet_string";
+  $("control-send").textContent = kind === "octet_string" ? "Write" : "Send control";
 }
 
 for (const radio of $("control-form").querySelectorAll('input[name="kind"]')) {
@@ -508,6 +515,8 @@ $("control-form").addEventListener("submit", (event) => {
       off_time: Number($("control-off-time").value),
       count: Number($("control-count").value),
     });
+  } else if (kind === "octet_string") {
+    message.text = $("control-text").value;
   } else {
     Object.assign(message, { value: Number($("control-value").value), variation: Number($("control-variation").value) });
   }
@@ -516,6 +525,7 @@ $("control-form").addEventListener("submit", (event) => {
 
 function describeRequest(request) {
   const mode = request.mode === "direct" ? "direct" : "select/operate";
+  if (request.kind === "octet_string") return `OS ${request.index} = "${request.text}" (write)`;
   if (request.kind === "crob") return `BO ${request.index} ${request.code.replace("_", " ")} (${mode})`;
   return `AO ${request.index} = ${request.value} (${mode})`;
 }

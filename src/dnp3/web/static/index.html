@@ -110,6 +110,7 @@
         <div class="seg" role="radiogroup" aria-label="Output type">
           <label><input type="radio" name="kind" value="crob" checked> Binary output</label>
           <label><input type="radio" name="kind" value="analog"> Analog output</label>
+          <label><input type="radio" name="kind" value="octet_string"> Octet string</label>
         </div>
         <label>Index <input id="control-index" type="number" min="0" max="65535" value="0" required class="num5"></label>
         <div id="crob-fields" class="fields">
@@ -138,11 +139,14 @@
             </select>
           </label>
         </div>
-        <div class="seg" role="radiogroup" aria-label="Mode">
+        <div id="octet-fields" class="fields" hidden>
+          <label>Text <input id="control-text" type="text" maxlength="255" pattern="[ -~]+" title="1 to 255 printable ASCII characters" class="text-wide"></label>
+        </div>
+        <div id="control-mode" class="seg" role="radiogroup" aria-label="Mode">
           <label><input type="radio" name="mode" value="sbo" checked> Select, then operate</label>
           <label><input type="radio" name="mode" value="direct"> Direct operate</label>
         </div>
-        <button type="submit" class="primary">Send control</button>
+        <button id="control-send" type="submit" class="primary">Send control</button>
       </form>
       <ol id="command-results" class="results" aria-label="Recent control results"></ol>
     </section>

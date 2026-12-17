@@ -69,6 +69,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--tx); }
 .num4 { width: 5em; }
 .num5 { width: 6.2em; }
 .num7 { width: 8.5em; }
+.text-wide { width: 18em; }
 
 button, .button {
   display: inline-block;

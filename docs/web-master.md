@@ -80,8 +80,9 @@ are skipped. Changes apply at once and are saved with the connection settings.
 
 **Points.** One tab per point type, filled from whatever the outstation
 reports. A row flashes when its value or flags change. Clicking a row selects
-the frame that last carried it. Clicking a binary or analog output fills in the
-control form.
+the frame that last carried it. Clicking a binary or analog output or an octet
+string fills in the control form. An octet string made only of printable ASCII
+shows as quoted text, such as `"MyStation"`; any other shows as hex.
 
 **Point profile.** "Load profile" reads the outstation's DNP3 Device Profile
 (the DNP3 XML schema file) and makes its point list the expected point set.
@@ -105,7 +106,10 @@ is refused, and the current profile stays.
 **Controls.** CROB operations (latch on and off, pulse on and off, trip,
 close) on binary outputs, or a value on an analog output in one of the four
 group 41 variations. Select-before-operate or direct operate. The result for
-each point is listed with the outstation's status code.
+each point is listed with the outstation's status code. An octet string (group
+110) is set with a WRITE of printable ASCII text, 1 to 255 characters; the
+WRITE response carries no value, so the point is then read back and the table
+shows what the outstation stored.
 
 **Frame log.** Every frame sent and received, plus link events, with time,
 direction, length and a one-line summary. Received frames are ochre and sent
