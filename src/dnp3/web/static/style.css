@@ -255,9 +255,10 @@ details.align-end > .menu-panel { left: auto; right: 0; }
 .banner.warning { background: var(--rx-soft); color: var(--rx); border-color: var(--rx); }
 .banner.notice { background: var(--tx-soft); color: var(--ink); border-color: var(--tx); }
 
-/* Workspace: points and controls above, frame log below. */
+/* Workspace: points and controls above, then the history and the frame log. The history and
+   the log keep their own heights and the points fill the rest, so resizing one moves only the points. */
 .workspace { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.upper { display: flex; min-height: 120px; height: 45%; }
+.upper { display: flex; flex: 1; min-height: 120px; }
 .points { flex: 1; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--sheet); }
 .control { width: 320px; flex: none; overflow: auto; padding: 12px 16px; background: var(--panel); display: flex; flex-direction: column; gap: 10px; }
 
@@ -292,7 +293,7 @@ details.align-end > .menu-panel { left: auto; right: 0; }
 .grid tbody tr.stale td, .grid.link-down tbody td { color: var(--muted); font-style: italic; }
 
 /* History of the selected point: a band of its own between the points and the frame log. */
-.history { flex: none; height: 30%; min-height: 90px; display: flex; flex-direction: column; background: var(--sheet); }
+.history { flex: 0 1 auto; height: 30%; min-height: 90px; display: flex; flex-direction: column; background: var(--sheet); }
 .history-head { display: flex; align-items: center; gap: 8px; padding: 4px 10px; background: var(--panel); border-bottom: 1px solid var(--line); }
 .history-title { font-weight: 600; }
 .history .scroll { flex: 1; }
@@ -402,20 +403,16 @@ tr.flash { animation: flash 1.2s ease-out; }
 .results li.failed .outcome { color: var(--error); font-weight: 600; }
 
 /* Frame log */
-.log { flex: 1; min-height: 120px; display: flex; flex-direction: column; }
+.log { flex: 0 1 auto; height: 35%; min-height: 120px; display: flex; flex-direction: column; }
 .log-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 14px; background: var(--panel); border-bottom: 1px solid var(--line); }
 .log-tools input[type="search"] { width: 16em; }
 .section-toggle { padding: 3px 6px; }
 .section-toggle[aria-expanded="false"] .chev { transform: translateY(0) rotate(-45deg); }
 #log-pause[aria-pressed="true"] { background: var(--rx-soft); border-color: var(--rx); color: var(--rx); }
 
-/* Collapsed: only the toggle stays; flex-basis 0 overrides any height set by dragging the divider.
-   The points fill what the history leaves, so the bar between them resizes the history, and the
-   bar under the history, with nothing below it to give way, goes. */
-.log-collapsed .upper { flex: 1; }
-.log-collapsed .log { flex: none; min-height: 0; }
-.log-collapsed #history-divider, .log-collapsed #divider:has(+ #history[hidden]) { display: none; }
-.log-collapsed .log-panes, .log-collapsed .log-tools > :not(#log-toggle) { display: none; }
+/* Collapsed: only the toggle stays; !important overrides any height set by dragging the divider. */
+.log-collapsed .log { height: auto !important; min-height: 0; }
+.log-collapsed #divider, .log-collapsed .log-panes, .log-collapsed .log-tools > :not(#log-toggle) { display: none; }
 
 .log-panes { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 0.9fr); background: var(--sheet); }
 .log-list-wrap { border-right: 1px solid var(--line); }

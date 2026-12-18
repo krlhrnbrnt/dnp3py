@@ -90,7 +90,7 @@ def test_frame_log_can_be_collapsed() -> None:
     assert '$("log-toggle").addEventListener("click"' in script
     assert '"log-collapsed"' in script
     css = (STATIC / "style.css").read_text(encoding="utf-8")
-    assert ".log-collapsed .log-panes" in css and ".log-collapsed #history-divider" in css
+    assert ".log-collapsed .log-panes" in css and ".log-collapsed #divider" in css
 
 
 def read(name: str) -> str:
@@ -233,34 +233,21 @@ def test_point_history_panel() -> None:
     assert "/download/history.csv" in script
 
 
-def test_history_can_be_resized() -> None:
-    # The history is its own band of the workspace, sized like the frame log rather than
-    # sharing the point table's height; each divider resizes the section above it.
+def test_history_and_log_resize_against_the_points() -> None:
+    # The history and the frame log each keep their own height and the points fill the rest,
+    # so each divider resizes the section below it and moves nothing but the points.
     index = read("index.html")
     workspace = index[index.index('<main id="workspace"') :]
     order = [
         workspace.index(marker)
-        for marker in ('id="upper"', 'id="divider"', 'id="history"', 'id="history-divider"', 'class="log"')
+        for marker in ('id="upper"', 'id="history-divider"', 'id="history"', 'id="divider"', 'id="log"')
     ]
     assert order == sorted(order)
-    upper = workspace[: workspace.index('id="divider"')]
-    assert 'id="history"' not in upper
     assert re.search(r'<div id="history-divider" class="divider"[^>]*role="separator"', workspace)
     script = read("app.js")
-    assert 'resizer($("history-divider"), $("history")' in script and 'resizer($("divider"), $("upper")' in script
-
-
-def test_history_stays_resizable_with_the_log_collapsed() -> None:
-    # The bar under the history would sit on the log's toolbar, so the bar above it takes over,
-    # and it shows only while there is a history to resize.
+    assert 'resizer($("history-divider"), $("history")' in script and 'resizer($("divider"), $("log")' in script
     css = read("style.css")
-    assert ".log-collapsed #history-divider" in css
-    assert ".log-collapsed #divider:has(+ #history[hidden])" in css
-    assert not re.search(r"\.log-collapsed \.divider\b", css)
-    script = read("app.js")
-    body = script[script.index("function resizer") :]
-    body = body[: body.index("\n}\n")]
-    assert '"log-collapsed"' in body
+    assert re.search(r"\.upper \{[^}]*flex: 1", css)
 
 
 def test_history_shows_a_trend() -> None:
@@ -271,6 +258,16 @@ def test_history_shows_a_trend() -> None:
     script = read("app.js")
     assert 'from "./trend.js"' in script
     assert "createElementNS" in script
+
+
+def test_history_stays_resizable_with_the_log_collapsed() -> None:
+    css = read("style.css")
+    assert ".log-collapsed #divider" in css
+    assert ".log-collapsed #history-divider" not in css
+    script = read("app.js")
+    body = script[script.index("function resizer") :]
+    body = body[: body.index("\n}\n")]
+    assert '"log-collapsed"' not in body
 
 
 def test_stale_points_and_a_down_link_are_dimmed() -> None:

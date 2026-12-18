@@ -115,8 +115,9 @@ response, the object it arrived in, and the frame number. Clicking a report
 selects its frame in the log. "CSV" downloads the history, with times in UTC.
 The server keeps the latest 1000 reports of each point; a new connection
 starts the history afresh. The history sits in its own band above the frame
-log; drag the bar below it, or the bar above it, to resize it like the log.
-With the frame log collapsed, drag the bar above it.
+log. Drag the bar above the history to resize it, and the bar above the frame
+log to resize the log; either takes its space from the points, so the other
+keeps its height.
 
 **Trend.** For analog and counter points, "Trend" in the history header plots
 the same reports over time. The value steps from report to report, since it

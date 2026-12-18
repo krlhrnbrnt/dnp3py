@@ -1194,31 +1194,19 @@ function clearDetail() {
 
 $("banner-close").addEventListener("click", () => { $("banner").hidden = true; });
 
-// Dragging a divider or pressing arrow keys on it resizes the section above it. The frame
-// log below fills what is left, so a section grows only while the log keeps its minimum.
-// With the log collapsed the points fill what is left instead, so the divider between the
-// points and the history resizes the history, from its top edge.
-const LOG_MIN = 120;
+// Dragging a divider or pressing arrow keys on it resizes the section below it. The points
+// fill what is left, so a section grows only while the points keep their minimum height.
 const UPPER_MIN = 120;
-const HISTORY_MIN = 90;
-
-const height = (node) => node.getBoundingClientRect().height;
 
 function resizer(divider, target, min) {
-  let drag = null;
+  let start = 0;
+  let max = Infinity;
   const begin = () => {
-    if ($("workspace").classList.contains("log-collapsed")) {
-      const history = $("history");
-      drag = { node: history, grow: -1, min: HISTORY_MIN, max: height(history) + Math.max(0, height($("upper")) - UPPER_MIN) };
-    } else {
-      drag = { node: target, grow: 1, min, max: height(target) + Math.max(0, height(document.querySelector(".log")) - LOG_MIN) };
-    }
-    drag.start = height(drag.node);
+    start = target.getBoundingClientRect().height;
+    max = start + Math.max(0, $("upper").getBoundingClientRect().height - UPPER_MIN);
   };
-  const resize = (offset) => {
-    const wanted = drag.start + drag.grow * offset;
-    drag.node.style.height = `${Math.max(drag.min, Math.min(drag.max, wanted))}px`;
-  };
+  // Moving the divider down shrinks the section below it.
+  const resize = (offset) => { target.style.height = `${Math.max(min, Math.min(max, start - offset))}px`; };
   divider.addEventListener("pointerdown", (event) => {
     begin();
     const startY = event.clientY;
@@ -1236,8 +1224,8 @@ function resizer(divider, target, min) {
   });
 }
 
-resizer($("divider"), $("upper"), UPPER_MIN);
-resizer($("history-divider"), $("history"), HISTORY_MIN);
+resizer($("history-divider"), $("history"), 90);
+resizer($("divider"), $("log"), 120);
 
 renderTabs();
 openSocket();
