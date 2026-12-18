@@ -70,7 +70,7 @@ class ScanSettings:
 
 @dataclass(frozen=True)
 class ConnectionSettings:
-    """How to reach the outstation, and which startup steps to run on connect."""
+    """How to reach the outstation, which startup steps to run on connect, and whether to retry a lost link."""
 
     transport: Transport = Transport.TCP
     host: str = "127.0.0.1"
@@ -83,6 +83,7 @@ class ConnectionSettings:
     time_sync_on_startup: bool = False
     startup_integrity_poll: bool = True
     enable_unsolicited_on_startup: bool = True
+    auto_reconnect: bool = False
 
 
 DEFAULT_SCANS = (
@@ -154,6 +155,7 @@ def connection_from_dict(data: Mapping[str, object]) -> ConnectionSettings:
         ),
         udp_local_port=_int(data, "udp_local_port", default.udp_local_port, 0, MAX_PORT),
         **{name: _bool(data, name, getattr(default, name)) for name in _STARTUP_FLAGS},
+        auto_reconnect=_bool(data, "auto_reconnect", default.auto_reconnect),
     )
 
 

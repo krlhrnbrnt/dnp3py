@@ -40,6 +40,9 @@ QUIET = ConnectionSettings(
     enable_unsolicited_on_startup=False,
 )
 
+RECONNECT = replace(QUIET, auto_reconnect=True)
+BACKOFF = (0.01, 0.04)
+
 
 class KillableChannel:
     """A simulator end whose reads fail like a reset socket once `kill()` is called."""
@@ -101,6 +104,7 @@ class Rig:
             on_scans=self.scans.append,
             on_command=self.commands.append,
             channel_factory=factory or self.factory,
+            reconnect_backoff=BACKOFF,
         )
         return self.session
 
@@ -563,3 +567,120 @@ async def test_stats_survive_a_new_connection(rig: Rig) -> None:
     await session.disconnect()
     await rig.connect()
     assert session.stats.snapshot().connects == 2
+
+
+async def open_next_end(rig: Rig, count: int) -> None:
+    """Wait for the session to ask for channel number `count`, then open its far end."""
+    while len(rig.ends) < count:
+        await asyncio.sleep(0)
+    await rig.ends[count - 1].open()
+
+
+async def until_state(session: Session, state: LinkState) -> None:
+    while session.status.state is not state:
+        await asyncio.sleep(0.005)
+
+
+async def test_dropped_link_stays_offline_without_auto_reconnect(rig: Rig) -> None:
+    session = await rig.connect()
+    rig.masters[-1].kill()
+    await until_state(session, LinkState.OFFLINE)
+    await asyncio.sleep(0.1)
+    assert len(rig.ends) == 1
+    assert session.status.retry_at is None
+
+
+async def test_auto_reconnect_after_a_dropped_link_keeps_the_points(rig: Rig) -> None:
+    cleared: list[bool] = []
+    session = rig.make()
+    session.on_points_cleared = lambda: cleared.append(True)
+    await rig.connect(RECONNECT)
+    responder = answer_requests(rig.peer, 1, {FunctionCode.READ: _analog_reply(4)})
+    await session.integrity_poll()
+    await responder
+    rig.masters[-1].kill()
+    await open_next_end(rig, 2)
+    await until_state(session, LinkState.ONLINE)
+    assert [row.index for row in session.points.rows()] == [4]
+    assert cleared == [True]
+    assert session.status.retry_at is None and session.status.error is None
+    assert any(e.summary.startswith("reconnecting in") for e in rig.log.entries())
+    assert session.stats.snapshot().connects == 2
+    responder = answer_requests(rig.peer, 1)
+    await session.class_poll(True, False, False)
+    await responder
+
+
+async def test_failed_opens_are_retried_with_growing_delays(rig: Rig) -> None:
+    attempts: list[float] = []
+
+    def refuse_twice(settings: ConnectionSettings) -> Channel:
+        attempts.append(asyncio.get_running_loop().time())
+        if len(attempts) <= 2:
+            raise ChannelError("connection refused")
+        return rig.factory(settings)
+
+    session = rig.make(refuse_twice)
+    await session.connect(RECONNECT, ())
+    assert session.status.state is LinkState.OFFLINE and session.status.retry_at is not None
+    assert "refused" in (session.status.error or "")
+    await open_next_end(rig, 1)
+    await until_state(session, LinkState.ONLINE)
+    assert len(attempts) == 3
+    first, second = attempts[1] - attempts[0], attempts[2] - attempts[1]
+    assert first >= BACKOFF[0] and second >= 2 * BACKOFF[0]
+    retries = [s.retry_at for s in rig.statuses if s.retry_at is not None]
+    assert len(retries) == 2
+
+
+async def test_backoff_stops_growing_at_its_maximum(rig: Rig) -> None:
+    def broken(settings: ConnectionSettings) -> Channel:
+        raise ChannelError("connection refused")
+
+    session = rig.make(broken)
+    await session.connect(RECONNECT, ())
+    for _ in range(4):
+        retry_at = session.status.retry_at
+        assert retry_at is not None
+        while session.status.retry_at in (retry_at, None):
+            await asyncio.sleep(0.002)
+    texts = [e.summary.removeprefix("reconnecting in ") for e in rig.log.entries() if "reconnecting" in e.summary]
+    assert texts[:4] == ["0.01 s", "0.02 s", "0.04 s", "0.04 s"]
+
+
+async def test_disconnect_stops_the_retries(rig: Rig) -> None:
+    calls: list[int] = []
+
+    def broken(settings: ConnectionSettings) -> Channel:
+        calls.append(1)
+        raise ChannelError("connection refused")
+
+    session = rig.make(broken)
+    await session.connect(RECONNECT, ())
+    assert session.status.retry_at is not None
+    await session.disconnect()
+    assert session.status.state is LinkState.OFFLINE and session.status.retry_at is None
+    count = len(calls)
+    await asyncio.sleep(0.1)
+    assert len(calls) == count
+    assert rig.log.entries()[-1].summary == "reconnect stopped"
+
+
+async def test_connect_while_waiting_to_retry_replaces_the_retry(rig: Rig) -> None:
+    refuse = [True]
+
+    def factory(settings: ConnectionSettings) -> Channel:
+        if refuse[0]:
+            raise ChannelError("connection refused")
+        return rig.factory(settings)
+
+    session = rig.make(factory)
+    await session.connect(RECONNECT, ())
+    assert session.status.retry_at is not None
+    refuse[0] = False
+    connecting = asyncio.create_task(session.connect(QUIET, ()))
+    await open_next_end(rig, 1)
+    await connecting
+    assert session.status.state is LinkState.ONLINE and session.status.retry_at is None
+    await asyncio.sleep(0.1)
+    assert len(rig.ends) == 1

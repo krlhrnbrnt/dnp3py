@@ -41,6 +41,8 @@ const state = {
   // Connection settings to send once the current link is down: the server refuses a connect
   // while a link is up, so a reconnect disconnects first.
   pendingConnect: null,
+  // performance.now() at which the server's next automatic connect is due, or null.
+  retryDue: null,
   status: { state: "offline", error: null, iin: [] },
   settings: null,
   scans: [],
@@ -207,6 +209,7 @@ const CHECKS = [
   ["time-sync-on-startup", "time_sync_on_startup"],
   ["startup-integrity-poll", "startup_integrity_poll"],
   ["enable-unsolicited-on-startup", "enable_unsolicited_on_startup"],
+  ["auto-reconnect", "auto_reconnect"],
 ];
 
 function fillConnectionForm(c) {
@@ -244,9 +247,12 @@ function renderLinkSummary() {
 function renderStatus(status) {
   const wasOffline = state.status.state === "offline";
   state.status = status;
+  state.retryDue = status.retry_in == null ? null : performance.now() + status.retry_in * 1000;
+  const retrying = state.retryDue !== null;
   const label = { offline: "Offline", connecting: "Connecting", online: "Online" }[status.state];
   $("link-state").textContent = label;
   $("link-state").className = `state ${status.state}`;
+  tickRetry();
   $("link-error").textContent = status.error ? status.error : "";
   $("link-error").title = status.error || "";
   // Offline, the connection form lies open in the bar; with a link up it folds into a popover.
@@ -256,7 +262,9 @@ function renderStatus(status) {
   else if (wasOffline) $("connection").open = false;
   $("connect-button").textContent = offline ? "Connect" : "Reconnect";
   $("connect-cancel").hidden = offline;
-  $("disconnect-button").hidden = offline;
+  // While a retry waits, Disconnect stays offered to stop it.
+  $("disconnect-button").hidden = offline && !retrying;
+  $("disconnect-button").textContent = retrying ? "Stop retrying" : "Disconnect";
   renderLinkSummary();
   const online = status.state === "online";
   for (const button of document.querySelectorAll("[data-read], [data-action], #range-form button, #control-form button")) {
@@ -274,6 +282,14 @@ function renderStatus(status) {
     send({ type: "connect", connection });
   }
 }
+
+// The server sends the seconds left when the status changes; the page counts down from there.
+function tickRetry() {
+  if (state.retryDue === null) return;
+  const left = Math.max(0, Math.ceil((state.retryDue - performance.now()) / 1000));
+  $("link-state").textContent = `Retry in ${left} s`;
+}
+setInterval(tickRetry, 500);
 
 $("transport").addEventListener("change", () => {
   $("udp-local-port-label").hidden = $("transport").value !== "udp";
@@ -586,6 +602,25 @@ function renderPoints() {
   $("points-empty").hidden = state.points.size > 0 || state.profile.size > 0;
   $("points-no-match").hidden = !state.search || keys.length > 0;
 }
+
+// Up and down step through the rows a click would pick and act as that click: the history,
+// the control form and the selected frame follow.
+function stepPoint(offset) {
+  const rows = [...$("point-rows").querySelectorAll("tr.pick")];
+  if (!rows.length) return;
+  const at = rows.findIndex((tr) => tr.classList.contains("selected"));
+  const next = at < 0 ? (offset > 0 ? 0 : rows.length - 1) : at + offset;
+  if (next < 0 || next >= rows.length) return;
+  rows[next].click();
+  rows[next].scrollIntoView({ block: "nearest" });
+}
+
+$("points-scroll").addEventListener("keydown", (event) => {
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  event.preventDefault();
+  stepPoint(event.key === "ArrowDown" ? 1 : -1);
+});
 
 $("point-search").addEventListener("input", () => {
   state.search = $("point-search").value.trim().toLowerCase();

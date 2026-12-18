@@ -173,11 +173,14 @@ def _entry(entry: LogEntry) -> dict[str, Any]:
 
 def _status(status: SessionStatus) -> dict[str, Any]:
     endpoints = status.endpoints
+    # Seconds rather than a time: the browser's clock need not agree with the server's.
+    retry_in = max(status.retry_at - time.monotonic(), 0.0) if status.retry_at is not None else None
     return {
         "state": status.state.value,
         "error": status.error,
         "iin": list(status.iin),
         "endpoints": asdict(endpoints) if endpoints is not None else None,
+        "retry_in": retry_in,
     }
 
 

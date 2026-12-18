@@ -30,6 +30,7 @@ def test_defaults() -> None:
     assert settings.connection == ConnectionSettings()
     assert settings.connection.transport is Transport.TCP and settings.connection.port == 20000
     assert settings.scans == DEFAULT_SCANS
+    assert not settings.connection.auto_reconnect
     assert (
         ScanSettings("integrity", ScanKind.INTEGRITY, 3600.0),
         ScanSettings("events", ScanKind.CLASS123, 5.0),
@@ -38,7 +39,7 @@ def test_defaults() -> None:
 
 def test_roundtrip_through_dict() -> None:
     settings = Settings(
-        ConnectionSettings(transport=Transport.UDP, host="outstation", udp_local_port=20001),
+        ConnectionSettings(transport=Transport.UDP, host="outstation", udp_local_port=20001, auto_reconnect=True),
         (ScanSettings("r", ScanKind.RANGE, 10.0, enabled=False, group=30, variation=1, start=0, stop=9),),
     )
     data = json.loads(json.dumps(settings_to_dict(settings)))
@@ -66,6 +67,7 @@ def test_missing_keys_take_defaults() -> None:
         ({"response_timeout": 0}, "response_timeout"),
         ({"transport": "serial"}, "transport"),
         ({"startup_integrity_poll": "yes"}, "startup_integrity_poll"),
+        ({"auto_reconnect": 1}, "auto_reconnect"),
     ],
 )
 def test_invalid_connection(change: dict[str, Any], field: str) -> None:

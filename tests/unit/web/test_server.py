@@ -15,7 +15,7 @@ from aiohttp import WSMsgType, web
 from aiohttp.test_utils import TestClient, TestServer
 
 from dnp3.core.enums import FunctionCode
-from dnp3.transport_io.channel import Channel
+from dnp3.transport_io.channel import Channel, ChannelError
 from dnp3.transport_io.simulator import create_channel_pair
 from dnp3.web.server import STATE, control_from_message, create_app
 from dnp3.web.settings import ConnectionSettings
@@ -112,7 +112,7 @@ async def test_static_js_served(client: TestClient) -> None:
 async def test_snapshot_on_open(client: TestClient) -> None:
     ws = await client.ws_connect("/ws")
     snapshot = await receive(ws, "snapshot")
-    assert snapshot["status"]["state"] == "offline"
+    assert snapshot["status"]["state"] == "offline" and snapshot["status"]["retry_in"] is None
     assert snapshot["settings"]["connection"]["port"] == 20000
     assert [s["id"] for s in snapshot["scans"]] == ["integrity", "events"]
     assert snapshot["points"] == [] and isinstance(snapshot["log"], list)
@@ -528,3 +528,20 @@ async def test_profile_of_several_megabytes_loads(client: TestClient) -> None:
     ws, _ = await opened(client)
     await ws.send_json({"type": "profile_load", "name": "big.xml", "data": b64(data)})
     assert len((await receive(ws, "profile", timeout=30.0))["profile"]["points"]) == 40_000
+
+
+async def test_status_counts_down_to_the_next_retry(tmp_path: Path) -> None:
+    def refuse(settings: ConnectionSettings) -> Channel:
+        raise ChannelError("connection refused")
+
+    async with TestClient(TestServer(create_app(data_dir=tmp_path, channel_factory=refuse))) as client:
+        ws = await client.ws_connect("/ws")
+        await receive(ws, "snapshot")
+        await ws.send_json({"type": "connect", "connection": {**CONNECTION, "auto_reconnect": True}})
+        while (status := (await receive(ws, "status"))["status"])["retry_in"] is None:
+            pass
+        assert status["state"] == "offline" and 0 < status["retry_in"] <= 1.0
+        assert (await (await client.ws_connect("/ws")).receive_json())["status"]["retry_in"] > 0
+        await ws.send_json({"type": "disconnect"})
+        while (await receive(ws, "status"))["status"]["retry_in"] is not None:
+            pass

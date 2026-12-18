@@ -64,8 +64,13 @@ integrity poll, and enable unsolicited reporting. The badges next to the
 buttons are the internal indication (IIN) bits of the latest response. Bits
 that say a request was refused or the device is unwell are shown in red.
 
-The page never connects by itself. If the link drops, it goes offline, shows
-why, and waits for Connect. Reads and controls that were waiting when the link
+By default the page never connects by itself. If the link drops, it goes
+offline, shows why, and waits for Connect. With "Reconnect automatically"
+ticked, a failed connect or a dropped link is retried: first after 1 second,
+then twice as long after each failed attempt, up to 1 minute. The state badge
+counts down to the next attempt, and "Stop retrying" ends the retries. The
+points keep their last values across an automatic reconnect; a Connect starts
+them afresh. Either way, reads and controls that were waiting when the link
 dropped fail instead of being sent after the next connect.
 
 **Reads and actions.** Integrity poll, class 1, 2 or 3 polls, a read of one
@@ -97,6 +102,8 @@ are skipped. Changes apply at once and are saved with the connection settings.
 **Points.** One tab per point type, filled from whatever the outstation
 reports. A row flashes when its value or flags change. Clicking a row selects
 the frame that last carried it and opens the point's history under the table.
+With the table focused, the up and down arrow keys move to the previous or
+next row and act as a click on it.
 Clicking a binary or analog output or an octet string also fills in the
 control form. An octet string made only of printable ASCII
 shows as quoted text, such as `"MyStation"`; any other shows as hex.
@@ -113,8 +120,8 @@ the master received it, value, flags, the event time the outstation stamped on
 it, whether it came from a static read, an event read or an unsolicited
 response, the object it arrived in, and the frame number. Clicking a report
 selects its frame in the log. "CSV" downloads the history, with times in UTC.
-The server keeps the latest 1000 reports of each point; a new connection
-starts the history afresh. The history sits in its own band above the frame
+The server keeps the latest 1000 reports of each point; Connect starts the
+history afresh, an automatic reconnect keeps it. The history sits in its own band above the frame
 log. Drag the bar above the history to resize it, and the bar above the frame
 log to resize the log; either takes its space from the points, so the other
 keeps its height.

@@ -119,6 +119,7 @@ def test_connection_settings_sit_in_a_popover() -> None:
         "time-sync-on-startup",
         "startup-integrity-poll",
         "enable-unsolicited-on-startup",
+        "auto-reconnect",
         "connect-button",
     ):
         assert f'id="{element_id}"' in popover, element_id
@@ -165,7 +166,7 @@ def test_profile_controls_sit_in_a_menu() -> None:
     for element_id in ("profile-load", "profile-clear", "profile-file"):
         assert f'id="{element_id}"' in profile, element_id
     start = index.index('<div class="tabs-row">')
-    row = index[start : index.index('<div class="scroll">', start)]
+    row = index[start : index.index('<div id="points-scroll"', start)]
     assert "profile-" not in row
 
 
@@ -195,7 +196,7 @@ def test_inactive_control_fields_are_disabled() -> None:
 def test_points_can_be_searched() -> None:
     index = read("index.html")
     start = index.index('<div class="tabs-row">')
-    row = index[start : index.index('<div class="scroll">', start)]
+    row = index[start : index.index('<div id="points-scroll"', start)]
     assert re.search(r'<input id="point-search" type="search"', row)
     script = read("app.js")
     assert '$("point-search").addEventListener("input"' in script
@@ -285,3 +286,27 @@ def test_stats_open_from_a_menu() -> None:
     assert 'case "stats"' in script and '"stats_reset"' in script
     for field in ("timeouts", "refused", "response_ms_avg", "bad_frames", "malformed", "link_drops"):
         assert f'"{field}"' in script, field
+
+
+def test_reconnect_is_a_setting_with_a_countdown() -> None:
+    script = read("app.js")
+    assert '["auto-reconnect", "auto_reconnect"]' in script
+    body = script[script.index("function renderStatus") :]
+    body = body[: body.index("\n}\n")]
+    # While a retry waits, Disconnect stays offered to stop it.
+    assert "retry_in" in body and '$("disconnect-button").hidden' in body
+    assert "function tickRetry" in script
+
+
+def test_arrow_keys_move_through_the_points() -> None:
+    index = read("index.html")
+    points = index[index.index('<section class="points"') :]
+    assert re.search(r'<div id="points-scroll" class="scroll" tabindex="0"', points)
+    script = read("app.js")
+    assert '$("points-scroll").addEventListener("keydown"' in script
+    body = script[script.index("function stepPoint") :]
+    body = body[: body.index("\n}\n")]
+    assert "tr.pick" in body and "scrollIntoView" in body
+    handler = script[script.index('$("points-scroll").addEventListener("keydown"') :]
+    handler = handler[: handler.index("\n});\n")]
+    assert '"ArrowDown"' in handler and '"ArrowUp"' in handler and "preventDefault" in handler

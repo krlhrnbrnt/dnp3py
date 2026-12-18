@@ -6,10 +6,11 @@ sync on NEED_TIME) are switched off: on a test bench the IIN bits are findings
 to show, not requests to answer. The page shows them as badges and offers the
 matching buttons.
 
-A dropped link takes the session offline and stays there until the user
-connects again. Requests waiting for the runner then fail instead of going out
-on a later connection: a control sent minutes after the click is worse than
-one that fails.
+A dropped link takes the session offline. It stays there until the user
+connects again or, with auto reconnect on, until a retry gets the link back.
+Requests waiting for the runner fail either way instead of going out on a
+later connection: a control sent minutes after the click is worse than one
+that fails.
 """
 
 from __future__ import annotations
@@ -53,6 +54,9 @@ logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
 
 _LISTEN_TIMEOUT = 1.0
+# Seconds before the first automatic retry, doubling after each failed one up to the
+# second figure. opendnp3's ChannelRetry defaults to the same 1 s and 1 min.
+DEFAULT_RECONNECT_BACKOFF = (1.0, 60.0)
 # IIN2 bits an outstation sets when it did not carry out a request (IEEE 1815-2012 4.2.2.7.2).
 _REFUSED = IIN.NO_FUNC_CODE_SUPPORT | IIN.OBJECT_UNKNOWN | IIN.PARAMETER_ERROR
 _CROB_CODES = {
@@ -79,12 +83,14 @@ class SessionStatus:
         error: Why the link went offline or failed to open; None after a clean disconnect.
         iin: Names of the IIN bits set in the latest response.
         endpoints: Addresses of the live or last link.
+        retry_at: When the next automatic connect starts, on the `time.monotonic()` clock; None if none is due.
     """
 
     state: LinkState
     error: str | None = None
     iin: tuple[str, ...] = ()
     endpoints: Endpoints | None = None
+    retry_at: float | None = None
 
 
 @dataclass(frozen=True)
@@ -164,6 +170,7 @@ class Session:
         on_scans: Callable[[list[ScanState]], None],
         on_command: Callable[[CommandResultRow], None],
         channel_factory: ChannelFactory = default_channel,
+        reconnect_backoff: tuple[float, float] = DEFAULT_RECONNECT_BACKOFF,
     ) -> None:
         self._log = log
         self._on_status = on_status
@@ -181,6 +188,11 @@ class Session:
         self._tasks: list[asyncio.Task[None]] = []
         self._generation = 0
         self._connect_task: asyncio.Task[object] | None = None
+        self._backoff = reconnect_backoff
+        self._next_delay = reconnect_backoff[0]
+        self._retry: asyncio.Task[None] | None = None
+        # asyncio keeps only weak references to tasks; these hold the retries until they finish.
+        self._retries: set[asyncio.Task[None]] = set()
         # Called when a new connection empties the point tables.
         self.on_points_cleared: Callable[[], None] = lambda: None
 
@@ -206,19 +218,29 @@ class Session:
     async def connect(self, connection: ConnectionSettings, scans: Sequence[ScanSettings]) -> None:
         """Open the link and run the startup steps. A failure to open leaves the session offline with the error.
 
+        A connect from the user empties the point tables, since it may reach another outstation,
+        and replaces any automatic retry that was waiting.
+        """
+        if self._status.state is not LinkState.OFFLINE:
+            raise SessionError(f"already {self._status.state.value}")
+        self._cancel_retry()
+        self._next_delay = self._backoff[0]
+        self._points.clear()
+        self.on_points_cleared()
+        await self._open(connection, scans)
+
+    async def _open(self, connection: ConnectionSettings, scans: Sequence[ScanSettings]) -> None:
+        """One connect attempt. With auto reconnect on, a failed attempt schedules the next.
+
         A `disconnect()` while the link is opening cancels this attempt. Each attempt carries a
         generation number, so an attempt that finishes after it was superseded closes only its own
         runner and channel and never touches the current session.
         """
-        if self._status.state is not LinkState.OFFLINE:
-            raise SessionError(f"already {self._status.state.value}")
         self._generation += 1
         generation = self._generation
         self._connect_task = asyncio.current_task()
         self._settings = connection
-        self._points.clear()
-        self.on_points_cleared()
-        self._set_status(state=LinkState.CONNECTING, error=None, iin=(), endpoints=None)
+        self._set_status(state=LinkState.CONNECTING, error=None, iin=(), endpoints=None, retry_at=None)
         for decoder in self._decoders.values():
             decoder.reset()
         runner: MasterRunner | None = None
@@ -240,7 +262,8 @@ class Session:
             await _close_quietly(runner, tap)
             if generation == self._generation:
                 self._event(f"connect to {connection.host}:{connection.port} failed: {_describe(exc)}", error=True)
-                self._set_status(state=LinkState.OFFLINE, error=_describe(exc))
+                retry_at = self._schedule_retry() if connection.auto_reconnect else None
+                self._set_status(state=LinkState.OFFLINE, error=_describe(exc), retry_at=retry_at)
             return
         finally:
             if self._connect_task is asyncio.current_task():
@@ -250,6 +273,7 @@ class Session:
             return
         self._runner, self._tap = runner, tap
         self._stop = asyncio.Event()
+        self._next_delay = self._backoff[0]
         self._set_status(state=LinkState.ONLINE, endpoints=self._endpoints(connection, tap))
         self._stats.connected()
         self._event(f"connected to {connection.host}:{connection.port} over {connection.transport.value.upper()}")
@@ -287,10 +311,13 @@ class Session:
         return runner is self._runner and self._status.state is LinkState.ONLINE
 
     async def disconnect(self) -> None:
-        """Close the link at the user's request, also while it is still opening."""
-        if self._status.state is LinkState.OFFLINE:
-            return
+        """Close the link at the user's request, also while it is still opening, and stop any retries."""
         self._generation += 1
+        if self._status.state is LinkState.OFFLINE:
+            if self._cancel_retry():
+                self._event("reconnect stopped")
+                self._set_status(retry_at=None)
+            return
         attempt = self._connect_task
         if attempt is not None and attempt is not asyncio.current_task():
             attempt.cancel()
@@ -508,10 +535,44 @@ class Session:
                 return
 
     async def _drop(self, exc: BaseException) -> None:
+        generation = self._generation
         self._stats.dropped()
-        self._set_status(state=LinkState.OFFLINE, error=_describe(exc))
+        self._set_status(state=LinkState.OFFLINE, error=_describe(exc), retry_at=None)
         self._event(f"link lost: {_describe(exc)}", error=True)
         await self._teardown()
+        # The retry waits for the teardown, which would otherwise close the runner the retry opens.
+        # A disconnect during the teardown moves the generation on and so cancels it.
+        settings = self._settings
+        if settings is not None and settings.auto_reconnect and generation == self._generation:
+            self._set_status(retry_at=self._schedule_retry())
+
+    def _schedule_retry(self) -> float:
+        """Start the wait for the next automatic connect; returns when it begins."""
+        delay = self._next_delay
+        self._next_delay = min(delay * 2, self._backoff[1])
+        self._cancel_retry()
+        self._retry = asyncio.create_task(self._retry_after(delay))
+        self._retries.add(self._retry)
+        self._retry.add_done_callback(self._retries.discard)
+        self._event(f"reconnecting in {delay:g} s")
+        return time.monotonic() + delay
+
+    async def _retry_after(self, delay: float) -> None:
+        await asyncio.sleep(delay)
+        connection = self._settings
+        if connection is None or self._status.state is not LinkState.OFFLINE:
+            return
+        # From here on the attempt is cancelled as a connect in progress, not as a waiting retry.
+        self._retry = None
+        await self._open(connection, [state.settings for state in self._scheduler.states()])
+
+    def _cancel_retry(self) -> bool:
+        """Cancel the waiting retry; returns whether one was waiting."""
+        retry, self._retry = self._retry, None
+        if retry is None or retry.done() or retry is asyncio.current_task():
+            return False
+        retry.cancel()
+        return True
 
     async def _teardown(self) -> None:
         self._stop.set()
@@ -548,5 +609,6 @@ class Session:
             error=changes.get("error", current.error),  # type: ignore[arg-type]
             iin=changes.get("iin", current.iin),  # type: ignore[arg-type]
             endpoints=changes.get("endpoints", current.endpoints),  # type: ignore[arg-type]
+            retry_at=changes.get("retry_at", current.retry_at),  # type: ignore[arg-type]
         )
         self._on_status(self._status)

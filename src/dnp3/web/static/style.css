@@ -358,6 +358,9 @@ table.grid { border-collapse: collapse; width: 100%; }
 .grid tbody tr.pick { cursor: pointer; }
 .grid tbody tr.pick:hover { background: color-mix(in srgb, var(--select) 50%, transparent); }
 .grid tbody tr.selected { background: var(--select); }
+/* Keeps a row reached with the arrow keys clear of the sticky header. */
+#point-rows tr { scroll-margin-top: 30px; }
+#points-scroll:focus-visible { outline-offset: -2px; }
 .grid .bad-flag { color: var(--error); font-weight: 600; }
 
 @keyframes flash { from { background: var(--flash); } to { background: transparent; } }
