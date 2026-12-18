@@ -2,6 +2,8 @@
 // renders what it sends and sends user actions back. Everything that came from
 // the outstation is inserted as text, never as markup.
 
+import { analyse, niceTicks, trendable } from "./trend.js";
+
 const $ = (id) => document.getElementById(id);
 
 const POINT_TABS = [
@@ -56,6 +58,12 @@ const state = {
   search: "",
   // Point whose history panel is open: { key, type, index, rows }, rows oldest first.
   history: null,
+  // "table" or "trend"; numeric points only offer the trend.
+  historyView: localStorage.getItem("history-view") === "trend" ? "trend" : "table",
+  // Deadband typed in for a point, by point key; the master cannot read it from the outstation.
+  deadbands: new Map(),
+  // Points of the drawn trend, with their pixel positions, for hover and click.
+  trend: null,
   loadingOlder: false,
   noOlder: false,
 };
@@ -640,6 +648,7 @@ function openHistory(type, index) {
   const k = `${type}:${index}`;
   if (!state.history || state.history.key !== k) {
     state.history = { key: k, type, index, rows: [] };
+    $("trend-deadband").value = state.deadbands.get(k) ?? "";
     send({ type: "history", point_type: type, index });
   }
   for (const tr of $("point-rows").querySelectorAll("tr.selected")) tr.classList.remove("selected");
@@ -650,7 +659,9 @@ function openHistory(type, index) {
 
 function closeHistory() {
   state.history = null;
+  state.trend = null;
   $("history").hidden = true;
+  $("history-divider").hidden = true;
   for (const tr of $("point-rows").querySelectorAll("tr.selected")) tr.classList.remove("selected");
 }
 
@@ -682,15 +693,276 @@ function historyRow(row) {
 function renderHistory() {
   const history = state.history;
   $("history").hidden = !history;
+  $("history-divider").hidden = !history;
   if (!history) return;
   const label = POINT_TABS.find(([type]) => type === history.type)[1];
   const point = state.profile.get(history.key);
   $("history-title").textContent = `${label} ${history.index}${point ? ` · ${point.name}` : ""}`;
   $("history-count").textContent = history.rows.length ? `${history.rows.length} reports` : "";
   $("history-csv").href = `/download/history.csv?type=${encodeURIComponent(history.type)}&index=${history.index}`;
+  const canTrend = trendable(history.type);
+  const trend = canTrend && state.historyView === "trend";
+  $("history-view").hidden = !canTrend;
+  $("history-table").hidden = trend;
+  $("trend").hidden = !trend;
+  if (trend) {
+    renderTrend();
+    return;
+  }
+  state.trend = null;
   $("history-rows").replaceChildren(...history.rows.slice().reverse().map(historyRow));
   $("history-empty").hidden = history.rows.length > 0;
 }
+
+for (const radio of document.querySelectorAll('input[name="history-view"]')) {
+  radio.checked = radio.value === state.historyView;
+  radio.addEventListener("change", () => {
+    state.historyView = radio.value;
+    localStorage.setItem("history-view", radio.value);
+    renderHistory();
+  });
+}
+
+$("trend-deadband").addEventListener("input", () => {
+  if (!state.history) return;
+  const value = $("trend-deadband").valueAsNumber;
+  if (Number.isFinite(value) && value >= 0) state.deadbands.set(state.history.key, value);
+  else state.deadbands.delete(state.history.key);
+  renderTrend();
+});
+
+// -- Trend -------------------------------------------------------------------
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function svg(tag, attrs = {}, ...children) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [name, value] of Object.entries(attrs)) {
+    if (value !== undefined && value !== null) node.setAttribute(name, value);
+  }
+  for (const child of children.flat(Infinity)) {
+    if (child === null || child === undefined) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+const short = (value) => String(Number(value.toPrecision(6)));
+const signed = (value) => (value > 0 ? `+${short(value)}` : short(value));
+
+// Time tick spacings in seconds; the chart takes the smallest that keeps labels apart.
+const TIME_STEPS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 21600, 43200, 86400];
+
+function timeTicks(low, high, width) {
+  const span = high - low;
+  const step = TIME_STEPS.find((s) => span / s <= width / 90) ?? TIME_STEPS[TIME_STEPS.length - 1];
+  const ticks = [];
+  for (let t = Math.ceil(low / step) * step; t <= high; t += step) ticks.push(t);
+  return { ticks, millis: step < 1 };
+}
+
+function renderTrendStats(stats, count) {
+  const parts = [`${count} reports`];
+  if (stats.minEventStep !== null) parts.push(`smallest event change ${short(stats.minEventStep)}`);
+  if (stats.lag) {
+    const ms = (v) => Math.round(v);
+    parts.push(`lag ${ms(stats.lag.min)}…${ms(stats.lag.max)} ms, median ${ms(stats.lag.median)}`);
+  }
+  const missed = stats.missed
+    ? h("span", { class: "bad" }, ` · ${stats.missed} change${stats.missed === 1 ? "" : "s"} with no event`)
+    : "";
+  $("trend-stats").replaceChildren(parts.join(" · "), missed);
+}
+
+// One panel: a y scale over [low, high] mapped onto [top, bottom] pixels, with its gridlines.
+function yPanel(low, high, top, bottom) {
+  if (!(high > low)) {
+    const pad = Math.abs(low) * 0.1 || 1;
+    low -= pad;
+    high += pad;
+  }
+  const pad = (high - low) * 0.08;
+  low -= pad;
+  high += pad;
+  const y = (v) => bottom - ((v - low) / (high - low)) * (bottom - top);
+  const ticks = niceTicks(low, high, Math.max(2, Math.floor((bottom - top) / 36)));
+  return { y, ticks, top, bottom };
+}
+
+function renderTrend() {
+  const history = state.history;
+  const box = $("trend-chart");
+  const tip = $("trend-tip");
+  tip.hidden = true;
+  const deadband = state.deadbands.get(history.key) ?? null;
+  const { points, stats } = analyse(history.rows, deadband);
+  renderTrendStats(stats, points.length);
+  $("trend-band-key").hidden = deadband === null;
+  const width = box.clientWidth;
+  const height = box.clientHeight;
+  if (!points.length) {
+    state.trend = null;
+    box.replaceChildren(h("p", { class: "empty" }, "No reports of this point yet."), tip);
+    return;
+  }
+  if (width < 80 || height < 60) {
+    state.trend = null;
+    box.replaceChildren(tip);
+    return;
+  }
+
+  // Panels: value on top; below it the receipt lag of reports carrying an event time.
+  const hasLag = points.some((p) => p.lag !== null) && height >= 170;
+  const top = 18;
+  const bottom = height - 22;
+  const gap = 26;
+  const valueBottom = hasLag ? top + (bottom - top - gap) * 0.68 : bottom;
+  const lagTop = valueBottom + gap;
+
+  const values = points.map((p) => p.value);
+  if (deadband !== null) for (const p of points) values.push(p.ref - deadband, p.ref + deadband);
+  const valuePanel = yPanel(Math.min(...values), Math.max(...values), top, valueBottom);
+  const lags = points.filter((p) => p.lag !== null).map((p) => p.lag);
+  const lagPanel = hasLag ? yPanel(Math.min(0, ...lags), Math.max(0, ...lags), lagTop, bottom) : null;
+
+  const tickLabels = [...valuePanel.ticks.map(short), ...(lagPanel ? lagPanel.ticks.map(short) : [])];
+  const left = Math.max(...tickLabels.map((t) => t.length), 1) * 7 + 16;
+  const right = width - 14;
+
+  let x0 = points[0].x;
+  let x1 = points[points.length - 1].x;
+  if (x1 - x0 < 0.5) {
+    x0 -= 5;
+    x1 += 5;
+  } else {
+    const pad = (x1 - x0) * 0.02;
+    x0 -= pad;
+    x1 += pad;
+  }
+  const x = (t) => left + ((t - x0) / (x1 - x0)) * (right - left);
+  for (const p of points) {
+    p.px = x(p.x);
+    p.py = valuePanel.y(p.value);
+    p.ly = lagPanel && p.lag !== null ? lagPanel.y(p.lag) : null;
+  }
+
+  const layers = [];
+  const { ticks: times, millis } = timeTicks(x0, x1, right - left);
+  // Labels centred on a tick near either end would be clipped.
+  for (const t of times.filter((t) => x(t) > left + 30 && x(t) < right - 30)) {
+    layers.push(svg("line", { class: "grid-line", x1: x(t), x2: x(t), y1: top, y2: bottom }));
+    layers.push(svg("text", { class: "tick", x: x(t), y: height - 6, "text-anchor": "middle" }, clock(t, millis)));
+  }
+  const drawPanel = (panel, title) => {
+    for (const v of panel.ticks) {
+      layers.push(svg("line", { class: "grid-line", x1: left, x2: right, y1: panel.y(v), y2: panel.y(v) }));
+      layers.push(svg("text", { class: "tick", x: left - 6, y: panel.y(v) + 4, "text-anchor": "end" }, short(v)));
+    }
+    layers.push(svg("line", { class: "axis-line", x1: left, x2: right, y1: panel.bottom, y2: panel.bottom }));
+    layers.push(svg("text", { class: "panel-title", x: left, y: panel.top - 6 }, title));
+  };
+  const point = state.profile.get(history.key);
+  drawPanel(valuePanel, point && point.units ? `VALUE, ${point.units}` : "VALUE");
+  if (lagPanel) drawPanel(lagPanel, "RECEIVED − EVENT TIME, MS");
+
+  // Deadband: the band an event value opens, until the next event moves it.
+  if (deadband !== null) {
+    for (let i = 0; i < points.length; i += 1) {
+      const p = points[i];
+      const until = i + 1 < points.length ? points[i + 1].px : right;
+      if (until <= p.px) continue;
+      const yTop = valuePanel.y(p.ref + deadband);
+      layers.push(svg("rect", {
+        class: "band", x: p.px, width: until - p.px, y: yTop, height: Math.max(1, valuePanel.y(p.ref - deadband) - yTop),
+      }));
+    }
+  }
+
+  // A value holds until the next report, so the line steps rather than slopes.
+  let path = `M${points[0].px},${points[0].py}`;
+  for (const p of points.slice(1)) path += `H${p.px}V${p.py}`;
+  layers.push(svg("path", { class: "step", d: `${path}H${right}` }));
+
+  const order = { static: 0, event: 1 };
+  for (const p of [...points].sort((a, b) => (a.missed - b.missed) || (order[a.kind] - order[b.kind]))) {
+    layers.push(p.missed
+      ? svg("path", { class: "mark missed", d: `M${p.px} ${p.py - 6}l6 6-6 6-6-6Z` })
+      : svg("circle", { class: `mark ${p.kind}`, cx: p.px, cy: p.py, r: 4 }));
+  }
+  if (lagPanel) {
+    for (const p of points) if (p.ly !== null) layers.push(svg("circle", { class: "mark lag", cx: p.px, cy: p.ly, r: 3.5 }));
+  }
+
+  const crosshair = svg("line", { class: "crosshair", y1: top, y2: bottom, visibility: "hidden" });
+  const focus = svg("circle", { class: "focus", r: 7, visibility: "hidden" });
+  const lagFocus = svg("circle", { class: "focus", r: 6, visibility: "hidden" });
+  const hit = svg("rect", { class: "hit", x: left, y: 0, width: right - left + 8, height });
+  layers.push(crosshair, focus, lagFocus, hit);
+
+  state.trend = { points, crosshair, focus, lagFocus, deadband, width };
+  hit.addEventListener("pointermove", (event) => hoverTrend(event.clientX - box.getBoundingClientRect().left));
+  hit.addEventListener("pointerleave", () => hoverTrend(null));
+  hit.addEventListener("click", (event) => {
+    const p = nearestTrendPoint(event.clientX - box.getBoundingClientRect().left);
+    if (p && p.row.frame !== null) selectEntry(p.row.frame, true);
+  });
+  box.replaceChildren(svg("svg", { width, height, role: "img", "aria-label": "Trend of the point's reports" }, layers), tip);
+}
+
+function nearestTrendPoint(px) {
+  if (!state.trend) return null;
+  let best = null;
+  for (const p of state.trend.points) if (!best || Math.abs(p.px - px) < Math.abs(best.px - px)) best = p;
+  return best;
+}
+
+function hoverTrend(px) {
+  const trend = state.trend;
+  const tip = $("trend-tip");
+  const p = px === null ? null : nearestTrendPoint(px);
+  const show = (node, on) => node.setAttribute("visibility", on ? "visible" : "hidden");
+  if (!p) {
+    tip.hidden = true;
+    for (const node of [trend.crosshair, trend.focus, trend.lagFocus]) show(node, false);
+    return;
+  }
+  trend.crosshair.setAttribute("x1", p.px);
+  trend.crosshair.setAttribute("x2", p.px);
+  trend.focus.setAttribute("cx", p.px);
+  trend.focus.setAttribute("cy", p.py);
+  show(trend.crosshair, true);
+  show(trend.focus, true);
+  show(trend.lagFocus, p.ly !== null);
+  if (p.ly !== null) {
+    trend.lagFocus.setAttribute("cx", p.px);
+    trend.lagFocus.setAttribute("cy", p.ly);
+  }
+  const row = p.row;
+  const lines = [
+    `Value     ${short(p.value)}${p.delta !== null && p.delta !== 0 ? `  (${signed(p.delta)})` : ""}`,
+    row.timestamp != null ? `Event     ${clock(row.timestamp)}` : null,
+    `Received  ${clock(row.received)}`,
+    p.lag !== null ? `Lag       ${Math.round(p.lag)} ms` : null,
+    `Source    ${row.source}${row.group ? ` g${row.group}v${row.variation}` : ""}`,
+    row.flags.length ? `Flags     ${row.flags.join(" ")}` : null,
+  ].filter(Boolean);
+  const notes = [];
+  if (p.missed) {
+    notes.push(h("div", { class: "bad" }, trend.deadband === null
+      ? "Changed with no event"
+      : `Left ${short(p.ref)} ± ${short(trend.deadband)} with no event`));
+  }
+  if (row.frame !== null) notes.push(h("div", { class: "muted" }, `Click to show frame ${row.frame}`));
+  tip.replaceChildren(lines.join("\n"), ...notes);
+  tip.hidden = false;
+  const flip = p.px + 16 + tip.offsetWidth > trend.width;
+  tip.style.left = `${flip ? p.px - 16 - tip.offsetWidth : p.px + 16}px`;
+  tip.style.top = "22px";
+}
+
+new ResizeObserver(() => {
+  if (state.history && !$("trend").hidden) renderTrend();
+}).observe($("trend-chart"));
 
 function pickPoint(row) {
   openHistory(row.type, row.index);
@@ -922,23 +1194,32 @@ function clearDetail() {
 
 $("banner-close").addEventListener("click", () => { $("banner").hidden = true; });
 
-$("divider").addEventListener("pointerdown", (event) => {
-  const upper = $("upper");
-  const top = upper.getBoundingClientRect().top;
-  const move = (e) => { upper.style.height = `${Math.max(120, e.clientY - top)}px`; };
-  const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); };
-  addEventListener("pointermove", move);
-  addEventListener("pointerup", up);
-  event.preventDefault();
-});
+// Dragging a divider or pressing arrow keys on it resizes `target`. `grow` is 1 when moving
+// the divider down enlarges the target and -1 when it shrinks it.
+function resizer(divider, target, grow, min) {
+  const setHeight = (height) => {
+    const max = grow < 0 ? target.parentElement.clientHeight - 100 : Infinity;
+    target.style.height = `${Math.max(min, Math.min(max, height))}px`;
+  };
+  divider.addEventListener("pointerdown", (event) => {
+    const startY = event.clientY;
+    const startHeight = target.getBoundingClientRect().height;
+    const move = (e) => setHeight(startHeight + grow * (e.clientY - startY));
+    const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", up);
+    event.preventDefault();
+  });
+  divider.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    const step = event.key === "ArrowDown" ? 24 : -24;
+    setHeight(target.getBoundingClientRect().height + grow * step);
+    event.preventDefault();
+  });
+}
 
-$("divider").addEventListener("keydown", (event) => {
-  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-  const upper = $("upper");
-  const height = upper.getBoundingClientRect().height + (event.key === "ArrowDown" ? 24 : -24);
-  upper.style.height = `${Math.max(120, height)}px`;
-  event.preventDefault();
-});
+resizer($("divider"), $("upper"), 1, 120);
+resizer($("history-divider"), $("history"), -1, 90);
 
 renderTabs();
 openSocket();

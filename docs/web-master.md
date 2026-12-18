@@ -114,7 +114,29 @@ it, whether it came from a static read, an event read or an unsolicited
 response, the object it arrived in, and the frame number. Clicking a report
 selects its frame in the log. "CSV" downloads the history, with times in UTC.
 The server keeps the latest 1000 reports of each point; a new connection
-starts the history afresh.
+starts the history afresh. Drag the bar above the history to resize it.
+
+**Trend.** For analog and counter points, "Trend" in the history header plots
+the same reports over time. The value steps from report to report, since it
+holds until the next one. Events (including unsolicited ones) are filled dots,
+static reads hollow dots. A report sits at the event time the outstation
+stamped on it, or at the time the master received it when it has none.
+
+- *Missed events.* An outstation measures a change against the value it last
+  reported as an event, and an integrity poll reads events before static data.
+  So a static read whose value moved away from the last event value, with no
+  event reporting it, is drawn as a red diamond: "change with no event". Type
+  the point's deadband into "Deadband" and only changes larger than that are
+  marked. The band it draws around each event value is where the value may
+  wander without an event.
+- *Deadband behaviour.* The header shows the smallest change between two
+  consecutive event values, which should not be below the deadband.
+- *Timestamp jitter.* The lower panel plots, for each report with an event
+  time, how long after that time the master received it, in ms; the header
+  gives its minimum, median and maximum. A negative value means the
+  outstation's clock runs ahead of the master's.
+
+Hover a report for its details; click it to select its frame in the log.
 
 **Point profile.** "Load profile" in the Profile menu reads the outstation's
 DNP3 Device Profile (the DNP3 XML schema file) and makes its point list the

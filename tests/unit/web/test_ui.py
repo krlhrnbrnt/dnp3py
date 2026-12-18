@@ -51,7 +51,12 @@ def test_wheel_includes_static(tmp_path: Path) -> None:
     )
     [wheel] = tmp_path.glob("*.whl")
     names = zipfile.ZipFile(wheel).namelist()
-    assert {"dnp3/web/static/index.html", "dnp3/web/static/app.js", "dnp3/web/static/style.css"} <= set(names)
+    assert {
+        "dnp3/web/static/index.html",
+        "dnp3/web/static/app.js",
+        "dnp3/web/static/trend.js",
+        "dnp3/web/static/style.css",
+    } <= set(names)
 
 
 def test_profile_controls_present() -> None:
@@ -226,6 +231,25 @@ def test_point_history_panel() -> None:
     script = read("app.js")
     assert 'case "history"' in script and 'type: "history"' in script
     assert "/download/history.csv" in script
+
+
+def test_history_can_be_resized() -> None:
+    index = read("index.html")
+    points = index[index.index('<section class="points"') : index.index('<section class="control"')]
+    assert re.search(r'<div id="history-divider" class="divider"[^>]*role="separator"', points)
+    assert points.index('id="history-divider"') < points.index('id="history"')
+    script = read("app.js")
+    assert 'resizer($("history-divider")' in script and 'resizer($("divider")' in script
+
+
+def test_history_shows_a_trend() -> None:
+    index = read("index.html")
+    history = index[index.index('id="history"') :]
+    for element_id in ("history-view", "trend", "trend-chart", "trend-deadband", "trend-stats", "trend-tip"):
+        assert f'id="{element_id}"' in history, element_id
+    script = read("app.js")
+    assert 'from "./trend.js"' in script
+    assert "createElementNS" in script
 
 
 def test_stale_points_and_a_down_link_are_dimmed() -> None:

@@ -144,21 +144,44 @@
         <p id="points-no-match" class="empty" hidden>No points in this tab match the search.</p>
         <p id="points-empty" class="empty">No points yet. Run an integrity poll to see what the outstation reports.</p>
       </div>
+      <div id="history-divider" class="divider" role="separator" aria-orientation="horizontal" tabindex="0" title="Drag to resize" hidden></div>
       <section id="history" class="history" aria-label="Point history" hidden>
         <div class="history-head">
           <span class="sec">History</span>
           <span id="history-title" class="history-title"></span>
           <span id="history-count" class="muted"></span>
+          <div id="history-view" class="seg small-seg" role="radiogroup" aria-label="History view">
+            <label><input type="radio" name="history-view" value="table" checked> Table</label>
+            <label><input type="radio" name="history-view" value="trend"> Trend</label>
+          </div>
           <span class="spacer"></span>
           <a id="history-csv" class="button quiet small" href="#" download>CSV</a>
           <button type="button" id="history-close" class="quiet small" aria-label="Close history">Close</button>
         </div>
-        <div class="scroll">
+        <div id="history-table" class="scroll">
           <table class="grid data history-table">
             <thead><tr><th>Received</th><th class="r">Value</th><th>Flags</th><th>Event time</th><th>Source</th><th>Object</th><th class="r">Frame</th></tr></thead>
             <tbody id="history-rows"></tbody>
           </table>
           <p id="history-empty" class="empty">No reports of this point yet.</p>
+        </div>
+        <div id="trend" class="trend" hidden>
+          <div class="trend-tools">
+            <label title="The outstation's deadband for this point, if known. A static value further than this from the last event value is a missed event.">Deadband
+              <input id="trend-deadband" type="number" min="0" step="any" class="num5" placeholder="none">
+            </label>
+            <span class="trend-legend">
+              <span><svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="4" class="mark event"/></svg> Event</span>
+              <span><svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="4" class="mark static"/></svg> Static read</span>
+              <span><svg width="12" height="12" aria-hidden="true"><path d="M6 1 11 6 6 11 1 6Z" class="mark missed"/></svg> Change with no event</span>
+              <span id="trend-band-key" hidden><svg width="14" height="10" aria-hidden="true"><rect width="14" height="10" class="band"/></svg> Deadband</span>
+            </span>
+            <span class="spacer"></span>
+            <span id="trend-stats" class="trend-stats"></span>
+          </div>
+          <div id="trend-chart" class="trend-chart">
+            <div id="trend-tip" class="trend-tip" role="status" hidden></div>
+          </div>
         </div>
       </section>
     </section>

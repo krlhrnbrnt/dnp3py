@@ -296,6 +296,47 @@ details.align-end > .menu-panel { left: auto; right: 0; }
 .history-head { display: flex; align-items: center; gap: 8px; padding: 4px 10px; background: var(--panel); border-bottom: 1px solid var(--line); }
 .history-title { font-weight: 600; }
 .history .scroll { flex: 1; }
+.points > .divider { height: 4px; }
+.small-seg label { padding: 1px 8px; font-size: 12px; }
+
+/* Trend of the selected point: value over time above, receipt lag of stamped reports below. */
+.trend { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.trend-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 4px 10px; border-bottom: 1px solid var(--hairline); font-size: 12px; }
+.trend-tools input { padding: 1px 4px; }
+.trend-legend { display: inline-flex; flex-wrap: wrap; gap: 4px 12px; color: var(--ink); }
+.trend-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.trend-stats { font: 12px var(--mono); color: var(--muted); }
+.trend-stats .bad { color: var(--error); font-weight: 600; }
+.trend-chart { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.trend-chart > svg { position: absolute; inset: 0; display: block; }
+.trend .grid-line { stroke: var(--hairline); stroke-width: 1; }
+.trend .axis-line { stroke: var(--line); stroke-width: 1; }
+.trend .tick { fill: var(--muted); font: 11px var(--mono); }
+.trend .panel-title { fill: var(--muted); font: 600 11px var(--sans); letter-spacing: 0.04em; }
+.trend .step { fill: none; stroke: var(--tx); stroke-width: 2; stroke-linejoin: round; }
+.trend .band { fill: var(--tx-soft); fill-opacity: 0.7; }
+.trend .mark { stroke-width: 2; }
+.trend .mark.event { fill: var(--tx); stroke: var(--sheet); }
+.trend .mark.static { fill: var(--sheet); stroke: var(--tx); }
+.trend .mark.missed { fill: var(--error); stroke: var(--sheet); }
+.trend .mark.lag { fill: var(--muted); stroke: var(--sheet); }
+.trend .crosshair { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
+.trend .hit { fill: transparent; cursor: pointer; }
+.trend .focus { fill: none; stroke: var(--ink); stroke-width: 2; }
+.trend-tip {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+  padding: 6px 9px;
+  background: var(--sheet);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  box-shadow: var(--shadow);
+  font: 12px/1.45 var(--mono);
+  white-space: pre;
+}
+.trend-tip .bad { color: var(--error); font-weight: 600; }
+.trend .empty { position: absolute; }
 
 table.grid { border-collapse: collapse; width: 100%; }
 .grid th {
