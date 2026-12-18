@@ -60,6 +60,7 @@ from dnp3.web.settings import (
     scans_from_list,
     settings_to_dict,
 )
+from dnp3.web.stats import CommStats
 
 logger = logging.getLogger(__name__)
 
@@ -213,6 +214,7 @@ class WebState:
         self._scans: list[ScanState] = []
         self._tasks: set[asyncio.Task[None]] = set()
         self._flusher: asyncio.Task[None] | None = None
+        self._stats_sent: CommStats | None = None
         self.session = Session(
             log=self.log,
             on_status=lambda status: self.broadcast({"type": "status", "status": _status(status)}),
@@ -297,6 +299,13 @@ class WebState:
             entries = [_entry(entry) for entry in self._entries]
             self._entries.clear()
             self.broadcast({"type": "log", "entries": entries})
+        self._send_stats()
+
+    def _send_stats(self) -> None:
+        stats = self.session.stats.snapshot()
+        if stats != self._stats_sent:
+            self._stats_sent = stats
+            self.broadcast({"type": "stats", "stats": asdict(stats)})
 
     async def _flush_forever(self) -> None:
         while True:
@@ -312,6 +321,7 @@ class WebState:
             "points": [_row(row) for row in self.session.points.rows()],
             "log": [_entry(entry) for entry in self.log.entries(limit=_SNAPSHOT_LOG)],
             "profile": self._profile_dict(),
+            "stats": asdict(self.session.stats.snapshot()),
             "warning": "; ".join(w for w in (self.warning, self.profile_warning) if w is not None) or None,
         }
 
@@ -401,6 +411,7 @@ class WebState:
             "profile_load": self._on_profile_load,
             "profile_clear": lambda ws, msg: self.set_profile(ws, None),
             "history": self._on_history,
+            "stats_reset": self._on_stats_reset,
         }
 
     def _on_connect(self, ws: web.WebSocketResponse, msg: dict[str, Any]) -> Awaitable[None]:
@@ -477,6 +488,10 @@ class WebState:
         index = _int(msg, "index", 0, _MAX_INDEX)
         rows = [_row(row) for row in self.session.points.history(point_type, index)]
         return ws.send_json({"type": "history", "point_type": point_type.value, "index": index, "rows": rows})
+
+    def _on_stats_reset(self, ws: web.WebSocketResponse, msg: dict[str, Any]) -> None:
+        self.session.stats.reset()
+        self._send_stats()
 
     def _on_log_clear(self, ws: web.WebSocketResponse, msg: dict[str, Any]) -> None:
         self.log.clear()

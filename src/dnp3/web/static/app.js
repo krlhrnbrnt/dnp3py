@@ -122,6 +122,7 @@ function handle(msg) {
       state.points = new Map(msg.points.map((row) => [key(row), row]));
       if (state.history) send({ type: "history", point_type: state.history.type, index: state.history.index });
       renderProfile(msg.profile);
+      renderStats(msg.stats);
       state.log = [];
       state.noOlder = false;
       appendLog(msg.log, true);
@@ -158,6 +159,9 @@ function handle(msg) {
       break;
     case "notice":
       showBanner(msg.message, "notice");
+      break;
+    case "stats":
+      renderStats(msg.stats);
       break;
     case "history":
       if (state.history && state.history.key === `${msg.point_type}:${msg.index}`) {
@@ -333,6 +337,46 @@ $("range-form").addEventListener("submit", (event) => {
     stop: Number($("range-stop").value),
   });
 });
+
+// -- Communication statistics ------------------------------------------------
+
+// [field, label, counts a problem]; a null field starts a new group headed by the label.
+const STATS_ROWS = [
+  [null, "Link"],
+  ["connects", "Connects"],
+  ["link_drops", "Link drops", true],
+  ["frames_sent", "Frames sent"],
+  ["frames_received", "Frames received"],
+  ["bad_frames", "Bad frames", true],
+  [null, "Application"],
+  ["requests", "Requests"],
+  ["responses", "Responses"],
+  ["unsolicited", "Unsolicited responses"],
+  ["confirms_sent", "Confirms sent"],
+  ["timeouts", "Timeouts", true],
+  ["refused", "Refused requests", true],
+  ["malformed", "Malformed fragments", true],
+  [null, "Response time, ms"],
+  ["response_ms_last", "Last"],
+  ["response_ms_min", "Min"],
+  ["response_ms_avg", "Average"],
+  ["response_ms_max", "Max"],
+];
+
+const statValue = (value) => (value === null ? "—" : Number.isInteger(value) ? String(value) : value.toFixed(1));
+
+function renderStats(stats) {
+  $("stats-rows").replaceChildren(...STATS_ROWS.map(([field, label, problem]) => (field === null
+    ? h("tr", { class: "group" }, h("td", { class: "sec", colspan: "2" }, label))
+    : h("tr", {},
+      h("td", {}, label),
+      h("td", { class: `r ${problem && stats[field] ? "bad" : ""}` }, statValue(stats[field]))))));
+  $("stats-since").textContent = `Since ${new Date(stats.since * 1000).toLocaleString([], { hour12: false })}`;
+  const problems = STATS_ROWS.filter(([field, , problem]) => problem && stats[field]);
+  $("stats-summary").textContent = problems.map(([field, label]) => `${stats[field]} ${label.toLowerCase()}`).join(", ");
+}
+
+$("stats-reset").addEventListener("click", () => send({ type: "stats_reset" }));
 
 // -- Scans -------------------------------------------------------------------
 

@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from dnp3.application.fragment import ObjectBlock, Truncation
 from dnp3.application.header import ApplicationControl
 from dnp3.application.parser import parse_request, parse_response
+from dnp3.core.enums import FunctionCode
 from dnp3.core.flags import IIN
 from dnp3.master.trace import describe_iin, describe_link_frame, describe_object_block, describe_segment
 from dnp3.transport.reassembler import Reassembler, ReassemblyError
@@ -38,11 +39,18 @@ class FrameDecode:
         summary: One line for the frame list.
         tree: Link, transport and application nodes, as far as the frame decodes.
         iin: IIN of a response fragment this frame completes; None otherwise.
+        function: Function code of the fragment this frame completes; None otherwise.
+        control: Application control of that fragment; None otherwise.
+        malformed: The frame's transport or application layer would not decode,
+            or the fragment's objects were cut short.
     """
 
     summary: str
     tree: tuple[TreeNode, ...]
     iin: IIN | None = None
+    function: FunctionCode | None = None
+    control: ApplicationControl | None = None
+    malformed: bool = False
 
 
 def _short_object(block: ObjectBlock) -> str:
@@ -96,16 +104,16 @@ class FragmentDecoder:
         try:
             segment = TransportSegment.from_bytes(raw.frame.user_data)
         except (ValueError, IndexError) as exc:
-            return FrameDecode(f"transport error: {exc}", (link,))
+            return FrameDecode(f"transport error: {exc}", (link,), malformed=True)
         transport = TreeNode(f"Transport: {describe_segment(segment)}")
         try:
             fragment = self._reassembler.add(segment)
         except ReassemblyError as exc:
             self._reassembler.reset()
-            return FrameDecode(f"transport error: {exc}", (link, transport))
+            return FrameDecode(f"transport error: {exc}", (link, transport), malformed=True)
         if fragment is None:
             if not segment.is_first and self._reassembler.segments_buffered == 0:
-                return FrameDecode("segment without FIR, ignored", (link, transport))
+                return FrameDecode("segment without FIR, ignored", (link, transport), malformed=True)
             return FrameDecode(f"segment {self._reassembler.segments_buffered} of fragment", (link, transport))
         return self._decode_app(fragment.data, link, transport)
 
@@ -113,7 +121,7 @@ class FragmentDecoder:
         try:
             fragment = parse_request(data) if self._direction is Direction.TX else parse_response(data)
         except Exception as exc:  # whatever the peer sent, the log shows it rather than raising
-            return FrameDecode(f"app parse error: {exc}", (link, transport))
+            return FrameDecode(f"app parse error: {exc}", (link, transport), malformed=True)
         header = fragment.header
         iin = getattr(header, "iin", None)
         objects, truncation = tuple(fragment.objects), fragment.truncation
@@ -130,4 +138,11 @@ class FragmentDecoder:
         if truncation is not None:
             parts.append("(truncated)")
         app = TreeNode(app_label, _object_nodes(objects, truncation))
-        return FrameDecode(" ".join(parts), (link, transport, app), iin)
+        return FrameDecode(
+            " ".join(parts),
+            (link, transport, app),
+            iin,
+            function=header.function,
+            control=header.control,
+            malformed=truncation is not None,
+        )

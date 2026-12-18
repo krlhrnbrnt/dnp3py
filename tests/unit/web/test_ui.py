@@ -233,3 +233,13 @@ def test_stale_points_and_a_down_link_are_dimmed() -> None:
     assert "row.stale" in script and '"link-down"' in script
     css = read("style.css")
     assert "tr.stale" in css and ".link-down" in css
+
+
+def test_stats_open_from_a_menu() -> None:
+    stats = menu(read("index.html"), "stats-menu")
+    for element_id in ("stats-summary", "stats-rows", "stats-since", "stats-reset"):
+        assert f'id="{element_id}"' in stats, element_id
+    script = read("app.js")
+    assert 'case "stats"' in script and '"stats_reset"' in script
+    for field in ("timeouts", "refused", "response_ms_avg", "bad_frames", "malformed", "link_drops"):
+        assert f'"{field}"' in script, field

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import pytest
 
@@ -351,6 +351,7 @@ async def test_link_drop_goes_offline_and_waiting_control_fails(rig: Rig) -> Non
     assert session.status.state is LinkState.OFFLINE and session.status.error
     assert any(e.summary.startswith("link lost") for e in rig.log.entries())
     assert not any("DIRECT_OPERATE" in e.summary for e in rig.log.entries())
+    assert session.stats.snapshot().link_drops == 1
 
     await rig.connect()
     responder = answer_requests(rig.peer, 1)
@@ -537,3 +538,28 @@ async def test_refused_read_is_reported(rig: Rig) -> None:
     await responder
     assert session.status.state is LinkState.ONLINE
     assert any("OBJECT_UNKNOWN" in e.summary and e.error for e in rig.log.entries())
+
+
+async def test_stats_count_connects_and_exchanges(rig: Rig) -> None:
+    session = await rig.connect()
+    responder = answer_requests(rig.peer, 1)
+    await session.class_poll(True, False, False)
+    await responder
+    stats = session.stats.snapshot()
+    assert stats.connects == 1
+    assert (stats.requests, stats.responses) == (1, 1)
+    assert stats.frames_sent >= 1 and stats.response_ms_last is not None
+
+
+async def test_stats_count_timeouts(rig: Rig) -> None:
+    session = await rig.connect(replace(QUIET, response_timeout=0.2))
+    with pytest.raises(Exception, match=r"(?i)timeout|response"):
+        await session.class_poll(True, False, False)
+    assert session.stats.snapshot().timeouts == 1
+
+
+async def test_stats_survive_a_new_connection(rig: Rig) -> None:
+    session = await rig.connect()
+    await session.disconnect()
+    await rig.connect()
+    assert session.stats.snapshot().connects == 2

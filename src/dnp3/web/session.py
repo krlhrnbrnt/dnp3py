@@ -34,6 +34,7 @@ from dnp3.master import (
     MasterRunner,
     MasterRunnerError,
     RequestRejectedError,
+    ResponseTimeoutError,
 )
 from dnp3.master.handler import ResponseInfo
 from dnp3.transport_io.channel import Channel, ChannelError, TcpConfig
@@ -46,6 +47,7 @@ from dnp3.web.frames import Direction, RawFrame, TapChannel
 from dnp3.web.points import PointRow, PointStore
 from dnp3.web.scans import ScanScheduler, ScanState
 from dnp3.web.settings import ConnectionSettings, ScanKind, ScanSettings, Transport
+from dnp3.web.stats import StatsCollector
 
 logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
@@ -171,6 +173,7 @@ class Session:
         self._points = PointStore(on_points, lambda: log.last_rx_number)
         self._scheduler = ScanScheduler(self._run_scan, on_scans)
         self._decoders = {d: FragmentDecoder(d) for d in Direction}
+        self._stats = StatsCollector()
         self._runner: MasterRunner | None = None
         self._tap: TapChannel | None = None
         self._settings: ConnectionSettings | None = None
@@ -188,6 +191,11 @@ class Session:
     @property
     def points(self) -> PointStore:
         return self._points
+
+    @property
+    def stats(self) -> StatsCollector:
+        """Counts across connections, until reset."""
+        return self._stats
 
     @property
     def scheduler(self) -> ScanScheduler:
@@ -243,6 +251,7 @@ class Session:
         self._runner, self._tap = runner, tap
         self._stop = asyncio.Event()
         self._set_status(state=LinkState.ONLINE, endpoints=self._endpoints(connection, tap))
+        self._stats.connected()
         self._event(f"connected to {connection.host}:{connection.port} over {connection.transport.value.upper()}")
         if not await self._startup(runner, connection) or generation != self._generation:
             return
@@ -446,6 +455,8 @@ class Session:
                 await self._drop(exc)
             raise
         except MasterRunnerError as exc:
+            if isinstance(exc, ResponseTimeoutError):
+                self._stats.timeout()
             # A closed runner means the link is gone. An open one means the outstation answered
             # badly (a broken sequence walk, a control answer over several fragments): on a test
             # bench that is a finding to log, and the link stays up, as `run_polls()` retries it.
@@ -497,6 +508,7 @@ class Session:
                 return
 
     async def _drop(self, exc: BaseException) -> None:
+        self._stats.dropped()
         self._set_status(state=LinkState.OFFLINE, error=_describe(exc))
         self._event(f"link lost: {_describe(exc)}", error=True)
         await self._teardown()
@@ -519,6 +531,7 @@ class Session:
     def _record(self, raw: RawFrame) -> None:
         decode = self._decoders[raw.direction].decode(raw)
         self._log.add_frame(raw, decode)
+        self._stats.frame(raw, decode)
         if decode.iin is not None:
             names = tuple(str(flag.name) for flag in IIN if flag & decode.iin)
             if names != self._status.iin:

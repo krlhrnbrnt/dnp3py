@@ -79,6 +79,17 @@ that time. The master does not answer IIN bits
 on its own: when the outstation reports a restart or asks for time, the badge
 shows it and you choose what to send.
 
+**Stats.** Counts of what crossed the link: connects and link drops, frames
+sent and received, bad frames (bytes that are no frame, or a frame failing its
+CRC), requests, responses, unsolicited responses and confirms, timeouts,
+requests the outstation refused (its IIN said it did not carry them out), and
+fragments that would not decode or whose objects were cut short. Response time
+runs from a request leaving the master to the first fragment of its answer,
+as last, minimum, average and maximum. The counts run across connections, so a
+long test can be read at the end; "Reset" starts them again. When something
+went wrong, such as a timeout or a refused request, the Stats button says so in
+red.
+
 **Scans.** Each row polls on its own interval while connected. A new
 connection starts every scan's timer from zero, so scans missed while offline
 are skipped. Changes apply at once and are saved with the connection settings.

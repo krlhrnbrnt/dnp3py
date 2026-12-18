@@ -117,6 +117,7 @@ async def test_snapshot_on_open(client: TestClient) -> None:
     assert [s["id"] for s in snapshot["scans"]] == ["integrity", "events"]
     assert snapshot["points"] == [] and isinstance(snapshot["log"], list)
     assert snapshot["warning"] is None
+    assert snapshot["stats"]["connects"] == 0 and snapshot["stats"]["response_ms_last"] is None
 
 
 @pytest.mark.parametrize(
@@ -218,6 +219,20 @@ async def test_new_actions_accepted(client: TestClient, peers: Peers, name: str)
     msg = await receive(ws, "notice" if name == "delay_measure" else "error")
     await responder
     assert msg["message"]
+
+
+async def test_stats_pushed_after_traffic_and_reset(client: TestClient, peers: Peers) -> None:
+    ws = await connected(client)
+    responder = answer_requests(peers.peers[-1], 1)
+    await ws.send_json({"type": "read", "kind": "class", "class_1": True})
+    await responder
+    while (stats := (await receive(ws, "stats"))["stats"])["responses"] < 1:
+        pass
+    assert stats["connects"] == 1 and stats["requests"] == 1
+    await ws.send_json({"type": "stats_reset"})
+    while (stats := (await receive(ws, "stats"))["stats"])["responses"] != 0:
+        pass
+    assert stats["connects"] == 0
 
 
 def test_octet_string_command_parsed() -> None:

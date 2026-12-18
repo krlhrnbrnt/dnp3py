@@ -233,6 +233,15 @@ details.align-end > .menu-panel { left: auto; right: 0; }
 .scan-grid td { padding: 2px 6px; }
 .scan-grid .running { color: var(--tx); font-weight: 600; }
 
+.stats-panel { padding: 6px 0 8px; min-width: 19em; }
+.stats-grid td { padding: 2px 14px; border: 0; }
+.stats-grid td.r { font: 12px/1.5 var(--mono); }
+.stats-grid tr.group td { padding-top: 8px; }
+.stats-grid .bad { color: var(--error); font-weight: 600; }
+.stats-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 14px 0; border-top: 1px solid var(--hairline); margin-top: 6px; font-size: 12px; }
+.stats-summary { color: var(--error); font-weight: 600; display: inline-block; vertical-align: bottom; max-width: 18em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stats-summary:empty { display: none; }
+
 .banner {
   display: flex;
   align-items: center;
