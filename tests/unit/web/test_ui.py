@@ -226,3 +226,10 @@ def test_point_history_panel() -> None:
     script = read("app.js")
     assert 'case "history"' in script and 'type: "history"' in script
     assert "/download/history.csv" in script
+
+
+def test_stale_points_and_a_down_link_are_dimmed() -> None:
+    script = read("app.js")
+    assert "row.stale" in script and '"link-down"' in script
+    css = read("style.css")
+    assert "tr.stale" in css and ".link-down" in css

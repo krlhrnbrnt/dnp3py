@@ -51,6 +51,8 @@ class PointRow:
         frame: Log number of the received frame that carried the value.
         changed: True when value or flags differ from the previous report of this point.
         received: Wall-clock seconds when the master took the report in.
+        stale: The latest completed integrity poll did not report this point.
+            Cleared by the point's next report.
     """
 
     type: PointType
@@ -65,6 +67,7 @@ class PointRow:
     frame: int | None
     changed: bool
     received: float
+    stale: bool = False
 
 
 _Value = Union[BinaryValue, AnalogValue, CounterValue, DoubleBitValue, OctetStringValue]  # noqa: UP007
@@ -101,6 +104,11 @@ class PointStore(DefaultSOEHandler):
 
     Each point keeps its latest `history_limit` reports, so a burst of events
     for one point can be checked report by report rather than only its last value.
+
+    An integrity poll reads class 0, every static point, so a point it leaves
+    out is marked stale: its value is the last one known, not a current one. An
+    outstation may leave a point out of class 0 by design; the mark then says
+    just that, and a range read of the point refreshes it.
     """
 
     def __init__(
@@ -118,6 +126,7 @@ class PointStore(DefaultSOEHandler):
         self._history_limit = history_limit
         self._rows: dict[tuple[PointType, int], PointRow] = {}
         self._history: dict[tuple[PointType, int], deque[PointRow]] = {}
+        self._seen: set[tuple[PointType, int]] | None = None
 
     def rows(self) -> list[PointRow]:
         return sorted(self._rows.values(), key=lambda row: (_ORDER[row.type], row.index))
@@ -130,6 +139,25 @@ class PointStore(DefaultSOEHandler):
         super().clear()
         self._rows.clear()
         self._history.clear()
+
+    def begin_integrity(self) -> None:
+        """Start noting which points report, for `end_integrity()`."""
+        self._seen = set()
+
+    def end_integrity(self, *, completed: bool) -> None:
+        """Mark stale every point not reported since `begin_integrity()`, if the poll completed."""
+        seen, self._seen = self._seen, None
+        if not completed or seen is None:
+            return
+        batch = [
+            replace(row, stale=True, changed=False)
+            for key, row in self._rows.items()
+            if key not in seen and not row.stale
+        ]
+        for row in batch:
+            self._rows[(row.type, row.index)] = row
+        if batch:
+            self._on_update(batch)
 
     def on_binary_input(self, values: list[BinaryValue], info: ResponseInfo) -> None:
         super().on_binary_input(values, info)
@@ -175,6 +203,8 @@ class PointStore(DefaultSOEHandler):
             if changed:
                 row = replace(row, changed=True)
             self._rows[key] = row
+            if self._seen is not None:
+                self._seen.add(key)
             self._history.setdefault(key, deque(maxlen=self._history_limit)).append(row)
             batch.append(row)
         if batch:

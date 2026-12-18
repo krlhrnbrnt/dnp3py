@@ -185,6 +185,34 @@ async def test_integrity_poll_fills_points_and_iin(rig: Rig) -> None:
     assert "DEVICE_RESTART" in session.status.iin
 
 
+def _analog_reply(index: int) -> Callable[[bytes], bytes]:
+    return lambda request: analog_response(seq=request[0] & 0x0F, fir=True, fin=True, con=False, index=index, value=1.0)
+
+
+async def test_point_left_out_of_an_integrity_poll_goes_stale(rig: Rig) -> None:
+    session = await rig.connect()
+    responder = answer_requests(rig.peer, 1, {FunctionCode.READ: _analog_reply(5)})
+    await session.range_read(30, 0, 5, 5)
+    await responder
+    responder = answer_requests(rig.peer, 1, {FunctionCode.READ: _analog_reply(4)})
+    await session.integrity_poll()
+    await responder
+    assert [(row.index, row.stale) for row in session.points.rows()] == [(4, False), (5, True)]
+    assert rig.points[-1].index == 5 and rig.points[-1].stale
+
+
+async def test_refused_integrity_poll_marks_nothing_stale(rig: Rig) -> None:
+    session = await rig.connect()
+    responder = answer_requests(rig.peer, 1, {FunctionCode.READ: _analog_reply(5)})
+    await session.range_read(30, 0, 5, 5)
+    await responder
+    responder = answer_requests(rig.peer, 1, {FunctionCode.READ: null_reply(IIN.OBJECT_UNKNOWN)})
+    with pytest.raises(RequestRejectedError):
+        await session.integrity_poll()
+    await responder
+    assert not any(row.stale for row in session.points.rows())
+
+
 async def test_frames_logged_in_both_directions(rig: Rig) -> None:
     session = await rig.connect()
     responder = answer_requests(rig.peer, 1)

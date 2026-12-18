@@ -202,3 +202,53 @@ def test_history_csv() -> None:
         "1970-01-01T00:01:40.000Z,2.5,ONLINE OVER_RANGE,2026-12-18T09:30:00.250Z,SYNCHRONIZED,event,g32v3,7"
     )
     assert lines[2] == "1970-01-01T00:01:40.000Z,3.0,ONLINE,,INVALID,unsolicited,g30v1,"
+
+
+def _report(store: PointStore, *indexes: int, value: float = 1.0) -> None:
+    store.on_analog_input([AnalogValue(i, value, AnalogQuality.ONLINE, header=STATIC) for i in indexes], INFO)
+
+
+def test_points_an_integrity_poll_leaves_out_go_stale() -> None:
+    rec = Recorder()
+    store = rec.store()
+    _report(store, 0, 1)
+    store.begin_integrity()
+    _report(store, 0)
+    rec.batches.clear()
+    store.end_integrity(completed=True)
+    [batch] = rec.batches
+    assert [(row.index, row.stale, row.changed) for row in batch] == [(1, True, False)]
+    assert [(row.index, row.stale) for row in store.rows()] == [(0, False), (1, True)]
+    assert len(store.history(PointType.ANALOG_INPUT, 1)) == 1
+
+
+def test_failed_integrity_poll_marks_nothing() -> None:
+    rec = Recorder()
+    store = rec.store()
+    _report(store, 0, 1)
+    store.begin_integrity()
+    rec.batches.clear()
+    store.end_integrity(completed=False)
+    assert rec.batches == []
+    assert not any(row.stale for row in store.rows())
+
+
+def test_a_new_report_clears_stale() -> None:
+    rec = Recorder()
+    store = rec.store()
+    _report(store, 1)
+    store.begin_integrity()
+    store.end_integrity(completed=True)
+    _report(store, 1)
+    assert not store.rows()[0].stale
+
+
+def test_stale_points_are_not_marked_again() -> None:
+    rec = Recorder()
+    store = rec.store()
+    _report(store, 1)
+    for _ in range(2):
+        store.begin_integrity()
+        rec.batches.clear()
+        store.end_integrity(completed=True)
+    assert rec.batches == []

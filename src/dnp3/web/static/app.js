@@ -253,6 +253,9 @@ function renderStatus(status) {
   $("iin").replaceChildren(...status.iin.map((name) => h("span", { class: BAD_IIN.has(name) ? "bad" : "" }, name)));
   $("iin-label").hidden = status.iin.length === 0;
   $("restart-hint").hidden = !status.iin.includes("DEVICE_RESTART");
+  // With no link, every value shown is only the last one known.
+  $("points-table").classList.toggle("link-down", !online);
+  $("points-table").title = online ? "" : "No link: values are the last ones received";
   if (offline && state.pendingConnect) {
     const connection = state.pendingConnect;
     state.pendingConnect = null;
@@ -500,10 +503,13 @@ function pointRow(k, flash) {
   const pickable = output || row !== undefined;
   const extra = row !== undefined && point === undefined && state.profileLoaded;
   const selected = state.history && state.history.key === k;
-  const classes = [pickable && "pick", flash && "flash", !row && "missing", extra && "extra", selected && "selected"]
-    .filter(Boolean);
+  const stale = row !== undefined && row.stale;
+  const classes = [
+    pickable && "pick", flash && "flash", !row && "missing", extra && "extra", selected && "selected", stale && "stale",
+  ].filter(Boolean);
   const named = stateName(row, point);
   return h("tr", { class: classes.join(" "), "data-key": k,
+    title: stale ? "Stale: the last integrity poll did not report this point" : null,
     onclick: () => pickable && pickPoint({ type, index, frame: row ? row.frame : null }) },
     h("td", { class: "r" }, index),
     h("td", { class: "profile-col", title: point ? point.description || null : null },

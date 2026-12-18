@@ -89,6 +89,10 @@ the frame that last carried it and opens the point's history under the table.
 Clicking a binary or analog output or an octet string also fills in the
 control form. An octet string made only of printable ASCII
 shows as quoted text, such as `"MyStation"`; any other shows as hex.
+A point the latest integrity poll did not report is shown stale, in
+muted italics, until it is reported again: its value is the last one known.
+An outstation may leave some points out of class 0 on purpose; a range read
+refreshes those. While the link is down every value is shown that way.
 The search box narrows the tab to points whose index, profile name or
 description contains the text, ignoring case; while it holds text, each tab
 counts only its matching points.
