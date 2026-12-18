@@ -1194,17 +1194,22 @@ function clearDetail() {
 
 $("banner-close").addEventListener("click", () => { $("banner").hidden = true; });
 
-// Dragging a divider or pressing arrow keys on it resizes `target`. `grow` is 1 when moving
-// the divider down enlarges the target and -1 when it shrinks it.
-function resizer(divider, target, grow, min) {
-  const setHeight = (height) => {
-    const max = grow < 0 ? target.parentElement.clientHeight - 100 : Infinity;
-    target.style.height = `${Math.max(min, Math.min(max, height))}px`;
+// Dragging a divider or pressing arrow keys on it resizes the section above it. The frame
+// log below fills what is left, so a section grows only while the log keeps its minimum.
+const LOG_MIN = 120;
+
+function resizer(divider, target, min) {
+  let max = Infinity;
+  const limit = () => {
+    const log = document.querySelector(".log").getBoundingClientRect().height;
+    max = target.getBoundingClientRect().height + Math.max(0, log - LOG_MIN);
   };
+  const setHeight = (height) => { target.style.height = `${Math.max(min, Math.min(max, height))}px`; };
   divider.addEventListener("pointerdown", (event) => {
+    limit();
     const startY = event.clientY;
     const startHeight = target.getBoundingClientRect().height;
-    const move = (e) => setHeight(startHeight + grow * (e.clientY - startY));
+    const move = (e) => setHeight(startHeight + e.clientY - startY);
     const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); };
     addEventListener("pointermove", move);
     addEventListener("pointerup", up);
@@ -1212,14 +1217,14 @@ function resizer(divider, target, grow, min) {
   });
   divider.addEventListener("keydown", (event) => {
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-    const step = event.key === "ArrowDown" ? 24 : -24;
-    setHeight(target.getBoundingClientRect().height + grow * step);
+    limit();
+    setHeight(target.getBoundingClientRect().height + (event.key === "ArrowDown" ? 24 : -24));
     event.preventDefault();
   });
 }
 
-resizer($("divider"), $("upper"), 1, 120);
-resizer($("history-divider"), $("history"), -1, 90);
+resizer($("divider"), $("upper"), 120);
+resizer($("history-divider"), $("history"), 90);
 
 renderTabs();
 openSocket();

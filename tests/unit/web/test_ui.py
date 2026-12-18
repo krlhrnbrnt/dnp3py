@@ -234,12 +234,20 @@ def test_point_history_panel() -> None:
 
 
 def test_history_can_be_resized() -> None:
+    # The history is its own band of the workspace, sized like the frame log rather than
+    # sharing the point table's height; each divider resizes the section above it.
     index = read("index.html")
-    points = index[index.index('<section class="points"') : index.index('<section class="control"')]
-    assert re.search(r'<div id="history-divider" class="divider"[^>]*role="separator"', points)
-    assert points.index('id="history-divider"') < points.index('id="history"')
+    workspace = index[index.index('<main id="workspace"') :]
+    order = [
+        workspace.index(marker)
+        for marker in ('id="upper"', 'id="divider"', 'id="history"', 'id="history-divider"', 'class="log"')
+    ]
+    assert order == sorted(order)
+    upper = workspace[: workspace.index('id="divider"')]
+    assert 'id="history"' not in upper
+    assert re.search(r'<div id="history-divider" class="divider"[^>]*role="separator"', workspace)
     script = read("app.js")
-    assert 'resizer($("history-divider")' in script and 'resizer($("divider")' in script
+    assert 'resizer($("history-divider"), $("history")' in script and 'resizer($("divider"), $("upper")' in script
 
 
 def test_history_shows_a_trend() -> None:
