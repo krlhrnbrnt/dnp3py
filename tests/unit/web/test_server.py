@@ -250,6 +250,60 @@ async def test_download_text_and_pcap(client: TestClient) -> None:
     assert (await pcap.read())[:4] == bytes.fromhex("d4c3b2a1")
 
 
+async def _read_analog_2(ws: Any, peers: Peers, value: float = 4.5) -> None:
+    def reply(request: bytes) -> bytes:
+        return analog_response(seq=request[0] & 0x0F, fir=True, fin=True, con=False, index=2, value=value)
+
+    responder = answer_requests(peers.peers[-1], 1, {FunctionCode.READ: reply})
+    await ws.send_json({"type": "read", "kind": "integrity"})
+    await receive(ws, "points")
+    await responder
+
+
+async def test_point_history_on_request(client: TestClient, peers: Peers) -> None:
+    ws = await connected(client)
+    await _read_analog_2(ws, peers, 4.5)
+    await _read_analog_2(ws, peers, 5.5)
+    await ws.send_json({"type": "history", "point_type": "analog_input", "index": 2})
+    history = await receive(ws, "history")
+    assert (history["point_type"], history["index"]) == ("analog_input", 2)
+    assert [row["value"] for row in history["rows"]] == [4.5, 5.5]
+    assert all("received" in row for row in history["rows"])
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        {"type": "history", "point_type": "nonsense", "index": 2},
+        {"type": "history", "point_type": "analog_input", "index": -1},
+    ],
+)
+async def test_bad_history_request(client: TestClient, message: dict[str, Any]) -> None:
+    ws = await client.ws_connect("/ws")
+    await receive(ws, "snapshot")
+    await ws.send_json(message)
+    assert (await receive(ws, "error"))["request_type"] == "history"
+
+
+async def test_download_point_history_csv(client: TestClient, peers: Peers) -> None:
+    ws = await connected(client)
+    await _read_analog_2(ws, peers)
+    response = await client.get("/download/history.csv", params={"type": "analog_input", "index": "2"})
+    assert response.status == 200
+    assert "attachment" in response.headers["Content-Disposition"]
+    assert "analog_input-2" in response.headers["Content-Disposition"]
+    lines = (await response.text()).splitlines()
+    assert lines[0].startswith("received,value") and ",4.5," in lines[1]
+
+
+@pytest.mark.parametrize(
+    "params", [{}, {"type": "analog_input"}, {"type": "x", "index": "1"}, {"type": "counter", "index": "a"}]
+)
+async def test_bad_history_download(client: TestClient, params: dict[str, str]) -> None:
+    response = await client.get("/download/history.csv", params=params)
+    assert response.status == 400
+
+
 async def test_download_pcap_before_any_connect(client: TestClient) -> None:
     pcap = await client.get("/download/log.pcap")
     assert pcap.status == 200

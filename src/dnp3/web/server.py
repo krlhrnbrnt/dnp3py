@@ -30,7 +30,7 @@ from dnp3.master.master import OCTET_STRING_MAX_LENGTH
 from dnp3.web.decode import TreeNode
 from dnp3.web.export import Endpoints, to_pcap, to_text
 from dnp3.web.framelog import FrameLog, LogEntry
-from dnp3.web.points import PointRow
+from dnp3.web.points import PointRow, PointType, history_csv
 from dnp3.web.profile import (
     MAX_PROFILE_BYTES,
     PointProfile,
@@ -400,6 +400,7 @@ class WebState:
             "log_clear": self._on_log_clear,
             "profile_load": self._on_profile_load,
             "profile_clear": lambda ws, msg: self.set_profile(ws, None),
+            "history": self._on_history,
         }
 
     def _on_connect(self, ws: web.WebSocketResponse, msg: dict[str, Any]) -> Awaitable[None]:
@@ -471,6 +472,12 @@ class WebState:
         # Browsers may send a full path; PureWindowsPath splits on both separators.
         self.set_profile(ws, parse_profile(raw, PureWindowsPath(name).name))
 
+    def _on_history(self, ws: web.WebSocketResponse, msg: dict[str, Any]) -> Awaitable[None]:
+        point_type = PointType(_choice(msg, "point_type", tuple(PointType)))
+        index = _int(msg, "index", 0, _MAX_INDEX)
+        rows = [_row(row) for row in self.session.points.history(point_type, index)]
+        return ws.send_json({"type": "history", "point_type": point_type.value, "index": index, "rows": rows})
+
     def _on_log_clear(self, ws: web.WebSocketResponse, msg: dict[str, Any]) -> None:
         self.log.clear()
         self._entries.clear()
@@ -540,6 +547,22 @@ async def _download_pcap(request: web.Request) -> web.Response:
     )
 
 
+async def _download_history(request: web.Request) -> web.Response:
+    state = request.app[STATE]
+    try:
+        point_type = PointType(request.query["type"])
+        index = int(request.query["index"])
+    except (KeyError, ValueError):
+        raise web.HTTPBadRequest(text="type must be a point type and index a point index") from None
+    if not 0 <= index <= _MAX_INDEX:
+        raise web.HTTPBadRequest(text=f"index must be from 0 to {_MAX_INDEX}")
+    return web.Response(
+        text=history_csv(state.session.points.history(point_type, index)),
+        content_type="text/csv",
+        headers={"Content-Disposition": f"attachment; filename={_download_name(f'{point_type.value}-{index}.csv')}"},
+    )
+
+
 def create_app(
     *,
     data_dir: Path,
@@ -557,4 +580,5 @@ def create_app(
     app.router.add_get("/ws", _websocket)
     app.router.add_get("/download/log.txt", _download_text)
     app.router.add_get("/download/log.pcap", _download_pcap)
+    app.router.add_get("/download/history.csv", _download_history)
     return app

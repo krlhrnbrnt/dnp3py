@@ -85,12 +85,21 @@ are skipped. Changes apply at once and are saved with the connection settings.
 
 **Points.** One tab per point type, filled from whatever the outstation
 reports. A row flashes when its value or flags change. Clicking a row selects
-the frame that last carried it. Clicking a binary or analog output or an octet
-string fills in the control form. An octet string made only of printable ASCII
+the frame that last carried it and opens the point's history under the table.
+Clicking a binary or analog output or an octet string also fills in the
+control form. An octet string made only of printable ASCII
 shows as quoted text, such as `"MyStation"`; any other shows as hex.
 The search box narrows the tab to points whose index, profile name or
 description contains the text, ignoring case; while it holds text, each tab
 counts only its matching points.
+
+**Point history.** Every report of the selected point, newest first: when
+the master received it, value, flags, the event time the outstation stamped on
+it, whether it came from a static read, an event read or an unsolicited
+response, the object it arrived in, and the frame number. Clicking a report
+selects its frame in the log. "CSV" downloads the history, with times in UTC.
+The server keeps the latest 1000 reports of each point; a new connection
+starts the history afresh.
 
 **Point profile.** "Load profile" in the Profile menu reads the outstation's
 DNP3 Device Profile (the DNP3 XML schema file) and makes its point list the

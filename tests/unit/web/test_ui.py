@@ -216,3 +216,13 @@ def test_restarts_ask_for_confirmation_and_notices_show() -> None:
     assert "data-confirm" in read("index.html")
     assert "confirm(" in script
     assert 'case "notice"' in script
+
+
+def test_point_history_panel() -> None:
+    index = read("index.html")
+    history = index[index.index('id="history"') :]
+    for element_id in ("history-title", "history-rows", "history-csv", "history-close", "history-empty"):
+        assert f'id="{element_id}"' in history, element_id
+    script = read("app.js")
+    assert 'case "history"' in script and 'type: "history"' in script
+    assert "/download/history.csv" in script

@@ -30,6 +30,8 @@ const BAD_IIN = new Set([
 const BAD_FLAGS = new Set(["COMM_LOST", "REMOTE_FORCED", "LOCAL_FORCED", "OVER_RANGE", "REFERENCE_ERR", "RESTART"]);
 const MAX_LOG_ROWS = 5000;
 const MAX_RESULTS = 10;
+// Matches the server's per-point history limit.
+const MAX_HISTORY = 1000;
 const PAGE = 500;
 
 const state = {
@@ -52,6 +54,8 @@ const state = {
   dir: "all",
   filter: "",
   search: "",
+  // Point whose history panel is open: { key, type, index, rows }, rows oldest first.
+  history: null,
   loadingOlder: false,
   noOlder: false,
 };
@@ -116,6 +120,7 @@ function handle(msg) {
       renderStatus(msg.status);
       setScans(msg.scans);
       state.points = new Map(msg.points.map((row) => [key(row), row]));
+      if (state.history) send({ type: "history", point_type: state.history.type, index: state.history.index });
       renderProfile(msg.profile);
       state.log = [];
       state.noOlder = false;
@@ -154,6 +159,12 @@ function handle(msg) {
     case "notice":
       showBanner(msg.message, "notice");
       break;
+    case "history":
+      if (state.history && state.history.key === `${msg.point_type}:${msg.index}`) {
+        state.history.rows = msg.rows;
+        renderHistory();
+      }
+      break;
     case "command_result":
       addResult(msg.result);
       break;
@@ -167,6 +178,10 @@ function handle(msg) {
       break;
     case "points_cleared":
       state.points.clear();
+      if (state.history) {
+        state.history.rows = [];
+        renderHistory();
+      }
       renderTabs();
       renderPoints();
       break;
@@ -482,12 +497,14 @@ function pointRow(k, flash) {
   const point = state.profile.get(k);
   const { type, index } = row || point;
   const output = type === "binary_output" || type === "analog_output";
-  const pickable = output || (row !== undefined && row.frame !== null);
+  const pickable = output || row !== undefined;
   const extra = row !== undefined && point === undefined && state.profileLoaded;
-  const classes = [pickable && "pick", flash && "flash", !row && "missing", extra && "extra"].filter(Boolean);
+  const selected = state.history && state.history.key === k;
+  const classes = [pickable && "pick", flash && "flash", !row && "missing", extra && "extra", selected && "selected"]
+    .filter(Boolean);
   const named = stateName(row, point);
   return h("tr", { class: classes.join(" "), "data-key": k,
-    onclick: () => pickPoint({ type, index, frame: row ? row.frame : null }) },
+    onclick: () => pickable && pickPoint({ type, index, frame: row ? row.frame : null }) },
     h("td", { class: "r" }, index),
     h("td", { class: "profile-col", title: point ? point.description || null : null },
       point ? point.name : extra ? "not in profile" : ""),
@@ -520,6 +537,7 @@ $("point-search").addEventListener("input", () => {
 
 function updatePoints(rows) {
   let newRows = false;
+  appendHistory(rows);
   for (const row of rows) {
     if (!state.points.has(key(row)) && !state.profile.has(key(row))) newRows = true;
     state.points.set(key(row), row);
@@ -568,7 +586,64 @@ $("profile-file").addEventListener("change", async () => {
 
 $("profile-clear").addEventListener("click", () => send({ type: "profile_clear" }));
 
+function openHistory(type, index) {
+  const k = `${type}:${index}`;
+  if (!state.history || state.history.key !== k) {
+    state.history = { key: k, type, index, rows: [] };
+    send({ type: "history", point_type: type, index });
+  }
+  for (const tr of $("point-rows").querySelectorAll("tr.selected")) tr.classList.remove("selected");
+  const tr = $("point-rows").querySelector(`tr[data-key="${CSS.escape(k)}"]`);
+  if (tr) tr.classList.add("selected");
+  renderHistory();
+}
+
+function closeHistory() {
+  state.history = null;
+  $("history").hidden = true;
+  for (const tr of $("point-rows").querySelectorAll("tr.selected")) tr.classList.remove("selected");
+}
+
+$("history-close").addEventListener("click", closeHistory);
+
+// A stale mark repeats the last report with stale set; only fresh reports join the history.
+function appendHistory(rows) {
+  if (!state.history) return;
+  const fresh = rows.filter((row) => key(row) === state.history.key && !row.stale);
+  if (!fresh.length) return;
+  state.history.rows.push(...fresh);
+  if (state.history.rows.length > MAX_HISTORY) state.history.rows.splice(0, state.history.rows.length - MAX_HISTORY);
+  renderHistory();
+}
+
+function historyRow(row) {
+  return h("tr", { class: row.frame !== null ? "pick" : "", onclick: () => row.frame !== null && selectEntry(row.frame, true) },
+    h("td", {}, clock(row.received)),
+    h("td", { class: "r" }, String(row.value)),
+    h("td", {}, row.flags.map((flag, i) =>
+      [i ? " " : "", h("span", { class: BAD_FLAGS.has(flag) ? "bad-flag" : "" }, flag)])),
+    h("td", { title: row.timestamp_quality }, row.timestamp ? clock(row.timestamp) : ""),
+    h("td", {}, row.source),
+    h("td", {}, row.group ? `g${row.group}v${row.variation}` : ""),
+    h("td", { class: "r" }, row.frame ?? ""),
+  );
+}
+
+function renderHistory() {
+  const history = state.history;
+  $("history").hidden = !history;
+  if (!history) return;
+  const label = POINT_TABS.find(([type]) => type === history.type)[1];
+  const point = state.profile.get(history.key);
+  $("history-title").textContent = `${label} ${history.index}${point ? ` · ${point.name}` : ""}`;
+  $("history-count").textContent = history.rows.length ? `${history.rows.length} reports` : "";
+  $("history-csv").href = `/download/history.csv?type=${encodeURIComponent(history.type)}&index=${history.index}`;
+  $("history-rows").replaceChildren(...history.rows.slice().reverse().map(historyRow));
+  $("history-empty").hidden = history.rows.length > 0;
+}
+
 function pickPoint(row) {
+  openHistory(row.type, row.index);
   const kinds = { binary_output: "crob", analog_output: "analog", octet_string: "octet_string" };
   if (Object.hasOwn(kinds, row.type)) {
     const kind = kinds[row.type];

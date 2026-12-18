@@ -134,6 +134,23 @@
         <p id="points-no-match" class="empty" hidden>No points in this tab match the search.</p>
         <p id="points-empty" class="empty">No points yet. Run an integrity poll to see what the outstation reports.</p>
       </div>
+      <section id="history" class="history" aria-label="Point history" hidden>
+        <div class="history-head">
+          <span class="sec">History</span>
+          <span id="history-title" class="history-title"></span>
+          <span id="history-count" class="muted"></span>
+          <span class="spacer"></span>
+          <a id="history-csv" class="button quiet small" href="#" download>CSV</a>
+          <button type="button" id="history-close" class="quiet small" aria-label="Close history">Close</button>
+        </div>
+        <div class="scroll">
+          <table class="grid data history-table">
+            <thead><tr><th>Received</th><th class="r">Value</th><th>Flags</th><th>Event time</th><th>Source</th><th>Object</th><th class="r">Frame</th></tr></thead>
+            <tbody id="history-rows"></tbody>
+          </table>
+          <p id="history-empty" class="empty">No reports of this point yet.</p>
+        </div>
+      </section>
     </section>
 
     <section class="control" aria-label="Control">

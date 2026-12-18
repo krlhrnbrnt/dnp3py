@@ -11,7 +11,7 @@ from dnp3.core.flags import IIN, AnalogQuality, BinaryQuality, DoubleBitState
 from dnp3.master.double_bit import DoubleBitValue
 from dnp3.master.handler import AnalogValue, BinaryValue, CounterValue, HeaderInfo, ResponseInfo, TimestampQuality
 from dnp3.master.octet_string import OctetStringValue
-from dnp3.web.points import PointRow, PointStore, PointType
+from dnp3.web.points import PointRow, PointStore, PointType, history_csv
 
 STATIC = HeaderInfo(group=30, variation=1, qualifier=0, header_index=0, is_event=False, flags_valid=True)
 EVENT = HeaderInfo(group=32, variation=3, qualifier=0x28, header_index=0, is_event=True, flags_valid=True)
@@ -24,9 +24,10 @@ class Recorder:
     def __init__(self) -> None:
         self.batches: list[list[PointRow]] = []
         self.frame: int | None = 7
+        self.now = 100.0
 
-    def store(self) -> PointStore:
-        return PointStore(self.batches.append, lambda: self.frame)
+    def store(self, history_limit: int = 1000) -> PointStore:
+        return PointStore(self.batches.append, lambda: self.frame, clock=lambda: self.now, history_limit=history_limit)
 
 
 def test_analog_row_fields() -> None:
@@ -47,6 +48,7 @@ def test_analog_row_fields() -> None:
                 variation=1,
                 frame=7,
                 changed=False,
+                received=100.0,
             )
         ]
     ]
@@ -144,3 +146,59 @@ def test_rows_sorted_and_clear() -> None:
     ]
     store.clear()
     assert store.rows() == [] and store.analog_inputs == {}
+
+
+def test_history_keeps_every_report_oldest_first() -> None:
+    rec = Recorder()
+    store = rec.store()
+    store.on_analog_input([AnalogValue(3, 1.0, AnalogQuality.ONLINE, header=STATIC)], INFO)
+    rec.now = 101.0
+    store.on_analog_input([AnalogValue(3, 2.0, AnalogQuality.ONLINE, header=EVENT)], INFO)
+    store.on_analog_input([AnalogValue(4, 9.0, AnalogQuality.ONLINE, header=STATIC)], INFO)
+    history = store.history(PointType.ANALOG_INPUT, 3)
+    assert [(row.value, row.source, row.received) for row in history] == [(1.0, "static", 100.0), (2.0, "event", 101.0)]
+    assert history[1].changed
+    assert store.history(PointType.ANALOG_INPUT, 5) == []
+
+
+def test_history_keeps_the_latest_reports_up_to_its_limit() -> None:
+    rec = Recorder()
+    store = rec.store(history_limit=3)
+    for value in range(5):
+        store.on_counter([CounterValue(0, value, 1)], INFO)
+    assert [row.value for row in store.history(PointType.COUNTER, 0)] == [2, 3, 4]
+
+
+def test_clear_forgets_history() -> None:
+    rec = Recorder()
+    store = rec.store()
+    store.on_counter([CounterValue(0, 1, 1)], INFO)
+    store.clear()
+    assert store.history(PointType.COUNTER, 0) == []
+
+
+def test_history_csv() -> None:
+    rec = Recorder()
+    store = rec.store()
+    event_time = datetime(2026, 12, 18, 9, 30, 0, 250000, tzinfo=UTC)
+    store.on_analog_input(
+        [
+            AnalogValue(
+                3,
+                2.5,
+                AnalogQuality.ONLINE | AnalogQuality.OVER_RANGE,
+                event_time,
+                TimestampQuality.SYNCHRONIZED,
+                header=EVENT,
+            )
+        ],
+        INFO,
+    )
+    rec.frame = None
+    store.on_analog_input([AnalogValue(3, 3.0, AnalogQuality.ONLINE, header=STATIC)], UNSOLICITED)
+    lines = history_csv(store.history(PointType.ANALOG_INPUT, 3)).splitlines()
+    assert lines[0] == "received,value,flags,event_time,time_quality,source,object,frame"
+    assert lines[1] == (
+        "1970-01-01T00:01:40.000Z,2.5,ONLINE OVER_RANGE,2026-12-18T09:30:00.250Z,SYNCHRONIZED,event,g32v3,7"
+    )
+    assert lines[2] == "1970-01-01T00:01:40.000Z,3.0,ONLINE,,INVALID,unsolicited,g30v1,"

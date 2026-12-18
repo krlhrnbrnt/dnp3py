@@ -6,8 +6,13 @@ up before exploring a device.
 
 from __future__ import annotations
 
+import csv
+import io
+import time
+from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from enum import IntFlag, StrEnum
 from typing import Union
 
@@ -45,6 +50,7 @@ class PointRow:
         variation: Object variation the value arrived in.
         frame: Log number of the received frame that carried the value.
         changed: True when value or flags differ from the previous report of this point.
+        received: Wall-clock seconds when the master took the report in.
     """
 
     type: PointType
@@ -58,6 +64,7 @@ class PointRow:
     variation: int
     frame: int | None
     changed: bool
+    received: float
 
 
 _Value = Union[BinaryValue, AnalogValue, CounterValue, DoubleBitValue, OctetStringValue]  # noqa: UP007
@@ -86,25 +93,43 @@ def _source(header: HeaderInfo | None, info: ResponseInfo) -> str:
     return "event" if header is not None and header.is_event else "static"
 
 
+HISTORY_LIMIT = 1000
+
+
 class PointStore(DefaultSOEHandler):
-    """A `DefaultSOEHandler` that also reports each update as table rows."""
+    """A `DefaultSOEHandler` that also reports each update as table rows.
+
+    Each point keeps its latest `history_limit` reports, so a burst of events
+    for one point can be checked report by report rather than only its last value.
+    """
 
     def __init__(
         self,
         on_update: Callable[[list[PointRow]], None],
         last_rx_frame: Callable[[], int | None],
+        *,
+        clock: Callable[[], float] = time.time,
+        history_limit: int = HISTORY_LIMIT,
     ) -> None:
         super().__init__()
         self._on_update = on_update
         self._last_rx_frame = last_rx_frame
+        self._clock = clock
+        self._history_limit = history_limit
         self._rows: dict[tuple[PointType, int], PointRow] = {}
+        self._history: dict[tuple[PointType, int], deque[PointRow]] = {}
 
     def rows(self) -> list[PointRow]:
         return sorted(self._rows.values(), key=lambda row: (_ORDER[row.type], row.index))
 
+    def history(self, point_type: PointType, index: int) -> list[PointRow]:
+        """Reports of one point, oldest first."""
+        return list(self._history.get((point_type, index), ()))
+
     def clear(self) -> None:
         super().clear()
         self._rows.clear()
+        self._history.clear()
 
     def on_binary_input(self, values: list[BinaryValue], info: ResponseInfo) -> None:
         super().on_binary_input(values, info)
@@ -140,20 +165,23 @@ class PointStore(DefaultSOEHandler):
 
     def _emit(self, point_type: PointType, values: Sequence[_Value], info: ResponseInfo) -> None:
         frame = self._last_rx_frame()
+        received = self._clock()
         batch = []
         for value in values:
-            row = self._row(point_type, value, info, frame)
-            previous = self._rows.get((point_type, value.index))
+            key = (point_type, value.index)
+            row = self._row(point_type, value, info, frame, received)
+            previous = self._rows.get(key)
             changed = previous is not None and (previous.value, previous.flags) != (row.value, row.flags)
             if changed:
                 row = replace(row, changed=True)
-            self._rows[(point_type, value.index)] = row
+            self._rows[key] = row
+            self._history.setdefault(key, deque(maxlen=self._history_limit)).append(row)
             batch.append(row)
         if batch:
             self._on_update(batch)
 
     @staticmethod
-    def _row(point_type: PointType, value: _Value, info: ResponseInfo, frame: int | None) -> PointRow:
+    def _row(point_type: PointType, value: _Value, info: ResponseInfo, frame: int | None, received: float) -> PointRow:
         header = value.header
         rendered: bool | int | float | str
         flags: tuple[str, ...] = ()
@@ -192,4 +220,32 @@ class PointStore(DefaultSOEHandler):
             variation=header.variation if header is not None else 0,
             frame=frame,
             changed=False,
+            received=received,
         )
+
+
+def _iso(seconds: float | None) -> str:
+    if seconds is None:
+        return ""
+    return datetime.fromtimestamp(seconds, UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def history_csv(rows: Sequence[PointRow]) -> str:
+    """One point's history as CSV, times in UTC."""
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(("received", "value", "flags", "event_time", "time_quality", "source", "object", "frame"))
+    for row in rows:
+        writer.writerow(
+            (
+                _iso(row.received),
+                row.value,
+                " ".join(row.flags),
+                _iso(row.timestamp),
+                row.timestamp_quality,
+                row.source,
+                f"g{row.group}v{row.variation}" if row.group else "",
+                "" if row.frame is None else row.frame,
+            )
+        )
+    return out.getvalue()
