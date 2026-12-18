@@ -159,6 +159,21 @@ class RequestRejectedError(MasterRunnerError):
         self.iin = iin
 
 
+@dataclass(frozen=True)
+class DelayMeasurement:
+    """Result of one DELAY_MEASURE exchange, in milliseconds.
+
+    Attributes:
+        round_trip_ms: Master clock from sending the request to receiving its response.
+        outstation_delay_ms: Turnaround the outstation reported in g52.
+        one_way_delay_ms: Link delay the non-LAN time sync corrects by; see `propagation_delay_ms`.
+    """
+
+    round_trip_ms: int
+    outstation_delay_ms: int
+    one_way_delay_ms: int
+
+
 class _InterruptedError(Exception):
     """Raised inside the runner when a wait gives way to another exchange or a stop."""
 
@@ -722,6 +737,84 @@ class MasterRunner:
         """
         await self._request_accepted(
             self.master.build_clear_restart(), "WRITE of g80v1 clearing IIN1.7", must_clear=IIN.DEVICE_RESTART
+        )
+
+    async def cold_restart(self) -> int:
+        """Ask the outstation for a full restart (COLD_RESTART).
+
+        The outstation answers before it restarts, with a g52 time delay saying
+        how long until it is ready for requests again.
+        A TCP outstation usually drops the connection while it restarts.
+
+        Returns:
+            Announced restart time in milliseconds.
+
+        Raises:
+            RequestRejectedError: The outstation did not carry out the request.
+            MasterRunnerError: The answer carried no g52 time delay, the runner
+                is not open, or a response broke the burst's sequence walk.
+            ResponseTimeoutError: No response arrived before the deadline.
+            LinkError: The link failed or delivered unusable bytes.
+        """
+        return await self._restart(self.master.build_cold_restart(), "COLD_RESTART")
+
+    async def warm_restart(self) -> int:
+        """Ask the outstation to restart its DNP3 application (WARM_RESTART).
+
+        Answered like `cold_restart()`, with a g52 time delay.
+
+        Returns:
+            Announced restart time in milliseconds.
+
+        Raises:
+            RequestRejectedError: The outstation did not carry out the request.
+            MasterRunnerError: The answer carried no g52 time delay, the runner
+                is not open, or a response broke the burst's sequence walk.
+            ResponseTimeoutError: No response arrived before the deadline.
+            LinkError: The link failed or delivered unusable bytes.
+        """
+        return await self._restart(self.master.build_warm_restart(), "WARM_RESTART")
+
+    async def _restart(self, request: RequestFragment, what: str) -> int:
+        responses = await self._request_accepted(request, what)
+        delay_ms = responses[-1].time_delay_ms
+        if delay_ms is None:
+            msg = f"{what} response carried no time delay object (g52)"
+            raise MasterRunnerError(msg)
+        return delay_ms
+
+    async def delay_measure(self) -> DelayMeasurement:
+        """Measure the link delay with one DELAY_MEASURE exchange, without setting the clock.
+
+        `time_sync()` runs the same exchange as the first step of the non-LAN
+        procedure; this reports it on its own.
+
+        Raises:
+            RequestRejectedError: The outstation did not carry out the request.
+            MasterRunnerError: The answer carried no g52 time delay, the runner
+                is not open, or a response broke the burst's sequence walk.
+            ResponseTimeoutError: No response arrived before the deadline.
+            LinkError: The link failed or delivered unusable bytes.
+        """
+        self._require_open()
+        async with self._claim():
+            sent_ms = self.wall_clock_ms()
+            responses = await self._exchange(self.master.build_delay_measure())
+            received_ms = self.wall_clock_ms()
+        iin = responses[-1].iin
+        if iin & _REJECTED:
+            msg = f"Outstation rejected DELAY_MEASURE: {(iin & _REJECTED).name}"
+            raise RequestRejectedError(msg, iin=iin)
+        turnaround_ms = responses[-1].time_delay_ms
+        if turnaround_ms is None:
+            msg = "DELAY_MEASURE response carried no time delay object (g52)"
+            raise MasterRunnerError(msg)
+        return DelayMeasurement(
+            round_trip_ms=received_ms - sent_ms,
+            outstation_delay_ms=turnaround_ms,
+            one_way_delay_ms=propagation_delay_ms(
+                sent_ms=sent_ms, received_ms=received_ms, outstation_delay_ms=turnaround_ms
+            ),
         )
 
     async def _request_accepted(

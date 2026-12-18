@@ -36,6 +36,7 @@ from dnp3.master.polling import (
     RangePollTask,
 )
 from dnp3.master.runner import (
+    DelayMeasurement,
     LinkError,
     LinkResetPolicy,
     MasterRunner,
@@ -59,6 +60,7 @@ __all__ = [
     "CommandTaskResult",
     "ControlOperation",
     "DefaultSOEHandler",
+    "DelayMeasurement",
     "DirectOperateTask",
     "DoubleBitInputHandler",
     "DoubleBitValue",

@@ -42,6 +42,7 @@ from dnp3.master.config import MasterConfig, TimeSyncMethod
 from dnp3.master.handler import CommandPointState, ResponseInfo
 from dnp3.master.master import IINAction, Master
 from dnp3.master.polling import ClassPollTask, IntegrityPollTask
+from dnp3.master.runner import DelayMeasurement
 from dnp3.master.tcp_runner import (
     LinkError,
     LinkResetPolicy,
@@ -2622,6 +2623,84 @@ class TestClearRestart:
         responder = answer_requests(peer, 1, {FunctionCode.WRITE: null_reply(IIN.DEVICE_TROUBLE | IIN.CLASS_1_EVENTS)})
 
         await runner.clear_restart()
+        await responder
+
+
+class TestRestart:
+    """`cold_restart()` and `warm_restart()` return the outstation's announced restart time."""
+
+    @pytest.mark.parametrize(
+        ("method", "function"),
+        [("cold_restart", FunctionCode.COLD_RESTART), ("warm_restart", FunctionCode.WARM_RESTART)],
+    )
+    async def test_returns_time_delay(self, method: str, function: FunctionCode) -> None:
+        runner, peer, _ = await open_runner()
+        responder = answer_requests(peer, 1, {function: delay_reply(2500)})
+
+        assert await getattr(runner, method)() == 2500
+        [request] = await responder
+
+        assert request[1] == function
+        assert not parse_request(request).objects
+
+    async def test_coarse_time_delay_in_seconds(self) -> None:
+        """g52v1 counts whole seconds (IEEE 1815-2012 A.25)."""
+        runner, peer, _ = await open_runner()
+
+        def coarse(request: bytes) -> bytes:
+            header = ObjectHeader(group=52, variation=1, qualifier=0x07)
+            block = ObjectBlock(header=header, data=bytes([0x01]) + (3).to_bytes(2, "little"))
+            return build_response(objects=(block,), seq=request[0] & 0x0F).to_bytes()
+
+        responder = answer_requests(peer, 1, {FunctionCode.COLD_RESTART: coarse})
+        assert await runner.cold_restart() == 3000
+        await responder
+
+    async def test_rejected_raises(self) -> None:
+        runner, peer, _ = await open_runner()
+        responder = answer_requests(peer, 1, {FunctionCode.WARM_RESTART: null_reply(IIN.NO_FUNC_CODE_SUPPORT)})
+
+        with pytest.raises(RequestRejectedError, match="NO_FUNC_CODE_SUPPORT"):
+            await runner.warm_restart()
+        await responder
+
+    async def test_missing_time_delay_raises(self) -> None:
+        runner, peer, _ = await open_runner()
+        responder = answer_requests(peer, 1, {FunctionCode.COLD_RESTART: null_reply()})
+
+        with pytest.raises(MasterRunnerError, match="g52"):
+            await runner.cold_restart()
+        await responder
+
+
+class TestDelayMeasure:
+    """`delay_measure()` reports the round trip, the outstation's turnaround and the one-way delay."""
+
+    async def test_measurement(self) -> None:
+        runner, peer, _ = await open_runner()
+        runner.wall_clock_ms = iter([10_000, 10_300]).__next__
+        responder = answer_requests(peer, 1, {FunctionCode.DELAY_MEASURE: delay_reply(100)})
+
+        result = await runner.delay_measure()
+        [request] = await responder
+
+        assert request[1] == FunctionCode.DELAY_MEASURE
+        assert result == DelayMeasurement(round_trip_ms=300, outstation_delay_ms=100, one_way_delay_ms=100)
+
+    async def test_rejected_raises(self) -> None:
+        runner, peer, _ = await open_runner()
+        responder = answer_requests(peer, 1, {FunctionCode.DELAY_MEASURE: null_reply(IIN.NO_FUNC_CODE_SUPPORT)})
+
+        with pytest.raises(RequestRejectedError, match="NO_FUNC_CODE_SUPPORT"):
+            await runner.delay_measure()
+        await responder
+
+    async def test_missing_time_delay_raises(self) -> None:
+        runner, peer, _ = await open_runner()
+        responder = answer_requests(peer, 1, {FunctionCode.DELAY_MEASURE: null_reply()})
+
+        with pytest.raises(MasterRunnerError, match="g52"):
+            await runner.delay_measure()
         await responder
 
 

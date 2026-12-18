@@ -15,10 +15,12 @@ from typing import Generic, Protocol, TypeVar
 
 from dnp3.application.builder import (
     build_clear_restart_request,
+    build_cold_restart_request,
     build_delay_measure_request,
     build_disable_unsolicited_request,
     build_enable_unsolicited_request,
     build_record_current_time_request,
+    build_warm_restart_request,
     build_write_request,
 )
 from dnp3.application.fragment import ObjectBlock, RequestFragment, ResponseFragment
@@ -870,6 +872,24 @@ class Master:
         """
         seq = self._state.get_next_request_sequence()
         return build_clear_restart_request(seq=seq)
+
+    def build_cold_restart(self) -> RequestFragment:
+        """Build a COLD_RESTART request.
+
+        Returns:
+            Request fragment for COLD_RESTART.
+        """
+        seq = self._state.get_next_request_sequence()
+        return build_cold_restart_request(seq=seq)
+
+    def build_warm_restart(self) -> RequestFragment:
+        """Build a WARM_RESTART request.
+
+        Returns:
+            Request fragment for WARM_RESTART.
+        """
+        seq = self._state.get_next_request_sequence()
+        return build_warm_restart_request(seq=seq)
 
     def build_delay_measure(self) -> RequestFragment:
         """Build a DELAY_MEASURE request.
