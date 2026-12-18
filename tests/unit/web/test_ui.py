@@ -90,7 +90,7 @@ def test_frame_log_can_be_collapsed() -> None:
     assert '$("log-toggle").addEventListener("click"' in script
     assert '"log-collapsed"' in script
     css = (STATIC / "style.css").read_text(encoding="utf-8")
-    assert ".log-collapsed .log-panes" in css and ".log-collapsed .divider" in css
+    assert ".log-collapsed .log-panes" in css and ".log-collapsed #history-divider" in css
 
 
 def read(name: str) -> str:
@@ -248,6 +248,19 @@ def test_history_can_be_resized() -> None:
     assert re.search(r'<div id="history-divider" class="divider"[^>]*role="separator"', workspace)
     script = read("app.js")
     assert 'resizer($("history-divider"), $("history")' in script and 'resizer($("divider"), $("upper")' in script
+
+
+def test_history_stays_resizable_with_the_log_collapsed() -> None:
+    # The bar under the history would sit on the log's toolbar, so the bar above it takes over,
+    # and it shows only while there is a history to resize.
+    css = read("style.css")
+    assert ".log-collapsed #history-divider" in css
+    assert ".log-collapsed #divider:has(+ #history[hidden])" in css
+    assert not re.search(r"\.log-collapsed \.divider\b", css)
+    script = read("app.js")
+    body = script[script.index("function resizer") :]
+    body = body[: body.index("\n}\n")]
+    assert '"log-collapsed"' in body
 
 
 def test_history_shows_a_trend() -> None:

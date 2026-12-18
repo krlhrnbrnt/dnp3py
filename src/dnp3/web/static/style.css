@@ -409,10 +409,13 @@ tr.flash { animation: flash 1.2s ease-out; }
 .section-toggle[aria-expanded="false"] .chev { transform: translateY(0) rotate(-45deg); }
 #log-pause[aria-pressed="true"] { background: var(--rx-soft); border-color: var(--rx); color: var(--rx); }
 
-/* Collapsed: only the toggle stays; flex-basis 0 overrides any height set by dragging the divider. */
+/* Collapsed: only the toggle stays; flex-basis 0 overrides any height set by dragging the divider.
+   The points fill what the history leaves, so the bar between them resizes the history, and the
+   bar under the history, with nothing below it to give way, goes. */
 .log-collapsed .upper { flex: 1; }
 .log-collapsed .log { flex: none; min-height: 0; }
-.log-collapsed .divider, .log-collapsed .log-panes, .log-collapsed .log-tools > :not(#log-toggle) { display: none; }
+.log-collapsed #history-divider, .log-collapsed #divider:has(+ #history[hidden]) { display: none; }
+.log-collapsed .log-panes, .log-collapsed .log-tools > :not(#log-toggle) { display: none; }
 
 .log-panes { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 0.9fr); background: var(--sheet); }
 .log-list-wrap { border-right: 1px solid var(--line); }

@@ -1196,20 +1196,33 @@ $("banner-close").addEventListener("click", () => { $("banner").hidden = true; }
 
 // Dragging a divider or pressing arrow keys on it resizes the section above it. The frame
 // log below fills what is left, so a section grows only while the log keeps its minimum.
+// With the log collapsed the points fill what is left instead, so the divider between the
+// points and the history resizes the history, from its top edge.
 const LOG_MIN = 120;
+const UPPER_MIN = 120;
+const HISTORY_MIN = 90;
+
+const height = (node) => node.getBoundingClientRect().height;
 
 function resizer(divider, target, min) {
-  let max = Infinity;
-  const limit = () => {
-    const log = document.querySelector(".log").getBoundingClientRect().height;
-    max = target.getBoundingClientRect().height + Math.max(0, log - LOG_MIN);
+  let drag = null;
+  const begin = () => {
+    if ($("workspace").classList.contains("log-collapsed")) {
+      const history = $("history");
+      drag = { node: history, grow: -1, min: HISTORY_MIN, max: height(history) + Math.max(0, height($("upper")) - UPPER_MIN) };
+    } else {
+      drag = { node: target, grow: 1, min, max: height(target) + Math.max(0, height(document.querySelector(".log")) - LOG_MIN) };
+    }
+    drag.start = height(drag.node);
   };
-  const setHeight = (height) => { target.style.height = `${Math.max(min, Math.min(max, height))}px`; };
+  const resize = (offset) => {
+    const wanted = drag.start + drag.grow * offset;
+    drag.node.style.height = `${Math.max(drag.min, Math.min(drag.max, wanted))}px`;
+  };
   divider.addEventListener("pointerdown", (event) => {
-    limit();
+    begin();
     const startY = event.clientY;
-    const startHeight = target.getBoundingClientRect().height;
-    const move = (e) => setHeight(startHeight + e.clientY - startY);
+    const move = (e) => resize(e.clientY - startY);
     const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); };
     addEventListener("pointermove", move);
     addEventListener("pointerup", up);
@@ -1217,14 +1230,14 @@ function resizer(divider, target, min) {
   });
   divider.addEventListener("keydown", (event) => {
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-    limit();
-    setHeight(target.getBoundingClientRect().height + (event.key === "ArrowDown" ? 24 : -24));
+    begin();
+    resize(event.key === "ArrowDown" ? 24 : -24);
     event.preventDefault();
   });
 }
 
-resizer($("divider"), $("upper"), 120);
-resizer($("history-divider"), $("history"), 90);
+resizer($("divider"), $("upper"), UPPER_MIN);
+resizer($("history-divider"), $("history"), HISTORY_MIN);
 
 renderTabs();
 openSocket();
