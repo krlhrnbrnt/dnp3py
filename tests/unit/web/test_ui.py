@@ -133,7 +133,15 @@ def test_reads_and_outstation_actions_sit_in_menus() -> None:
     assert 'id="range-form"' in reads
     assert 'data-read="integrity"' in index.replace(reads, "")
     actions = menu(index, "outstation-menu")
-    for name in ("enable_unsolicited", "disable_unsolicited", "time_sync", "clear_restart"):
+    for name in (
+        "enable_unsolicited",
+        "disable_unsolicited",
+        "time_sync",
+        "clear_restart",
+        "delay_measure",
+        "warm_restart",
+        "cold_restart",
+    ):
         assert f'data-action="{name}"' in actions
     script = read("app.js")
     assert "function closeMenus" in script and '"Escape"' in script
@@ -201,3 +209,10 @@ def test_tab_counts_stay_compact() -> None:
     assert "title:" in body
     css = read("style.css")
     assert re.search(r"\.tabs \{[^}]*flex-wrap: nowrap", css)
+
+
+def test_restarts_ask_for_confirmation_and_notices_show() -> None:
+    script = read("app.js")
+    assert "data-confirm" in read("index.html")
+    assert "confirm(" in script
+    assert 'case "notice"' in script

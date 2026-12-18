@@ -158,6 +158,7 @@ details.align-end > .menu-panel { left: auto; right: 0; }
   white-space: nowrap;
 }
 .menu-panel .item:hover:not(:disabled) { background: var(--hover); }
+.menu-sep { height: 1px; margin: 6px 0; background: var(--hairline); }
 .hint { margin-left: auto; font: 11px var(--mono); color: var(--muted); }
 .hint.bad { color: var(--error); }
 
@@ -243,6 +244,7 @@ details.align-end > .menu-panel { left: auto; right: 0; }
 }
 .banner span { flex: 1; }
 .banner.warning { background: var(--rx-soft); color: var(--rx); border-color: var(--rx); }
+.banner.notice { background: var(--tx-soft); color: var(--ink); border-color: var(--tx); }
 
 /* Workspace: points and controls above, frame log below. */
 .workspace { flex: 1; min-height: 0; display: flex; flex-direction: column; }

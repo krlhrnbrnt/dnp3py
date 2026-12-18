@@ -25,6 +25,7 @@ from tests.unit.master.test_tcp_runner import (
     FakeOutstation,
     analog_response,
     answer_requests,
+    delay_reply,
 )
 
 CONNECTION = {
@@ -198,6 +199,25 @@ async def test_command_result_pushed(client: TestClient, peers: Peers) -> None:
     assert seen["command_result"]["result"]["error"]
     assert seen["command_result"]["result"]["request"]["index"] == 1
     assert seen["error"]["request_type"] == "command"
+
+
+async def test_restart_result_is_broadcast_as_a_notice(client: TestClient, peers: Peers) -> None:
+    ws = await connected(client)
+    responder = answer_requests(peers.peers[-1], 1, {FunctionCode.WARM_RESTART: delay_reply(1000)})
+    await ws.send_json({"type": "action", "name": "warm_restart"})
+    notice = await receive(ws, "notice")
+    await responder
+    assert notice["message"] == "warm restart accepted: outstation back in 1 s"
+
+
+@pytest.mark.parametrize("name", ["cold_restart", "warm_restart", "delay_measure"])
+async def test_new_actions_accepted(client: TestClient, peers: Peers, name: str) -> None:
+    ws = await connected(client)
+    responder = answer_requests(peers.peers[-1], 1, {FunctionCode.DELAY_MEASURE: delay_reply(0)})
+    await ws.send_json({"type": "action", "name": name})
+    msg = await receive(ws, "notice" if name == "delay_measure" else "error")
+    await responder
+    assert msg["message"]
 
 
 def test_octet_string_command_parsed() -> None:

@@ -77,7 +77,15 @@ _MAX_PROFILE_BASE64 = 4 * -(-MAX_PROFILE_BYTES // 3)
 _MAX_MESSAGE = _MAX_PROFILE_BASE64 + 64 * 1024
 _STATIC_TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css"}
 _CROB_CODES = ("latch_on", "latch_off", "pulse_on", "pulse_off", "trip", "close")
-_ACTIONS = ("enable_unsolicited", "disable_unsolicited", "time_sync", "clear_restart")
+_ACTIONS = (
+    "enable_unsolicited",
+    "disable_unsolicited",
+    "time_sync",
+    "clear_restart",
+    "delay_measure",
+    "warm_restart",
+    "cold_restart",
+)
 
 STATE: web.AppKey[WebState] = web.AppKey("state")
 
@@ -419,8 +427,15 @@ class WebState:
 
     def _on_action(self, ws: web.WebSocketResponse, msg: dict[str, Any]) -> Awaitable[None]:
         name = _choice(msg, "name", _ACTIONS)
-        action: Callable[[], Awaitable[None]] = getattr(self.session, name)
-        return action()
+        action: Callable[[], Awaitable[str | None]] = getattr(self.session, name)
+
+        async def run() -> None:
+            # Actions with a result to read, such as a measured delay, return it as text.
+            text = await action()
+            if text is not None:
+                self.broadcast({"type": "notice", "message": text})
+
+        return run()
 
     def _on_scans(self, ws: web.WebSocketResponse, msg: dict[str, Any]) -> None:
         scans = scans_from_list(msg.get("scans"))  # type: ignore[arg-type]

@@ -133,6 +133,10 @@ def default_channel(settings: ConnectionSettings) -> Channel:
     return TcpClientChannel(config=TcpConfig(host=settings.host, port=settings.port))
 
 
+def _seconds(milliseconds: int) -> str:
+    return f"{milliseconds / 1000:g} s"
+
+
 def _describe(exc: BaseException) -> str:
     return str(exc) or type(exc).__name__
 
@@ -310,6 +314,29 @@ class Session:
 
     async def clear_restart(self) -> None:
         await self._call("clear restart", lambda r: r.clear_restart())
+
+    async def cold_restart(self) -> str:
+        """Send COLD_RESTART; returns and logs the restart time the outstation announced."""
+        delay_ms = await self._call("cold restart", lambda r: r.cold_restart())
+        return self._result(f"cold restart accepted: outstation back in {_seconds(delay_ms)}")
+
+    async def warm_restart(self) -> str:
+        """Send WARM_RESTART; returns and logs the restart time the outstation announced."""
+        delay_ms = await self._call("warm restart", lambda r: r.warm_restart())
+        return self._result(f"warm restart accepted: outstation back in {_seconds(delay_ms)}")
+
+    async def delay_measure(self) -> str:
+        """Send DELAY_MEASURE; returns and logs the measured delays."""
+        measured = await self._call("delay measure", lambda r: r.delay_measure())
+        return self._result(
+            f"delay measure: round trip {measured.round_trip_ms} ms, "
+            f"outstation turnaround {measured.outstation_delay_ms} ms, "
+            f"one-way delay {measured.one_way_delay_ms} ms"
+        )
+
+    def _result(self, text: str) -> str:
+        self._event(text)
+        return text
 
     async def operate(self, request: ControlRequest) -> CommandResultRow:
         """Send one control and report each point's result."""

@@ -82,7 +82,7 @@ function clock(seconds, withMillis = true) {
 
 function showBanner(message, kind = "error") {
   $("banner-text").textContent = message;
-  $("banner").className = `banner ${kind === "warning" ? "warning" : ""}`;
+  $("banner").className = `banner ${kind === "error" ? "" : kind}`;
   $("banner").hidden = false;
 }
 
@@ -150,6 +150,9 @@ function handle(msg) {
       break;
     case "frame":
       renderDetail(msg);
+      break;
+    case "notice":
+      showBanner(msg.message, "notice");
       break;
     case "command_result":
       addResult(msg.result);
@@ -294,7 +297,11 @@ for (const button of document.querySelectorAll("[data-read]")) {
 }
 
 for (const button of document.querySelectorAll("[data-action]")) {
-  button.addEventListener("click", () => send({ type: "action", name: button.dataset.action }));
+  button.addEventListener("click", () => {
+    // Restarts interrupt the outstation, so they ask first.
+    if (button.dataset.confirm && !confirm(button.dataset.confirm)) return;
+    send({ type: "action", name: button.dataset.action });
+  });
 }
 
 $("range-form").addEventListener("submit", (event) => {

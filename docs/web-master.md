@@ -70,7 +70,12 @@ dropped fail instead of being sent after the next connect.
 
 **Reads and actions.** Integrity poll, class 1, 2 or 3 polls, a read of one
 group and variation over an index range, enable or disable unsolicited
-reporting, time sync, and clear restart. The master does not answer IIN bits
+reporting, time sync, clear restart, delay measure, and warm or cold restart.
+Delay measure shows the round trip, the outstation's reported turnaround and
+the one-way delay a time sync would correct by. A restart asks for
+confirmation first and shows the restart time the outstation announces; a TCP
+outstation usually drops the link while it restarts, so connect again after
+that time. The master does not answer IIN bits
 on its own: when the outstation reports a restart or asks for time, the badge
 shows it and you choose what to send.
 

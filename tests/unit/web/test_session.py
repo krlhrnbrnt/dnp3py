@@ -25,6 +25,7 @@ from tests.unit.master.test_tcp_runner import (
     FakeOutstation,
     analog_response,
     answer_requests,
+    delay_reply,
     echo_reply,
     null_reply,
     unsolicited_response,
@@ -216,6 +217,42 @@ async def test_time_sync(rig: Rig) -> None:
     await session.time_sync()
     requests = await responder
     assert FunctionCode(requests[-1][1]) is FunctionCode.WRITE
+
+
+@pytest.mark.parametrize(
+    ("method", "function", "text"),
+    [
+        ("cold_restart", FunctionCode.COLD_RESTART, "cold restart accepted: outstation back in 2.5 s"),
+        ("warm_restart", FunctionCode.WARM_RESTART, "warm restart accepted: outstation back in 2.5 s"),
+    ],
+)
+async def test_restart_reports_the_announced_time(rig: Rig, method: str, function: FunctionCode, text: str) -> None:
+    session = await rig.connect()
+    responder = answer_requests(rig.peer, 1, {function: delay_reply(2500)})
+    assert await getattr(session, method)() == text
+    [request] = await responder
+    assert FunctionCode(request[1]) is function
+    assert any(e.summary == text and not e.error for e in rig.log.entries())
+
+
+async def test_delay_measure_reports_the_delays(rig: Rig) -> None:
+    session = await rig.connect()
+    responder = answer_requests(rig.peer, 1, {FunctionCode.DELAY_MEASURE: delay_reply(40)})
+    text = await session.delay_measure()
+    await responder
+    assert text.startswith("delay measure: round trip ") and "outstation turnaround 40 ms" in text
+    assert "one-way delay" in text
+    assert any(e.summary == text for e in rig.log.entries())
+
+
+async def test_refused_restart_is_logged_and_raised(rig: Rig) -> None:
+    session = await rig.connect()
+    responder = answer_requests(rig.peer, 1)
+    with pytest.raises(Exception, match="g52"):
+        await session.cold_restart()
+    await responder
+    assert session.status.state is LinkState.ONLINE
+    assert any(e.error and "cold restart failed" in e.summary for e in rig.log.entries())
 
 
 async def test_direct_operate_result_row(rig: Rig) -> None:
