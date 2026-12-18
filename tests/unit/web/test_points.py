@@ -212,10 +212,10 @@ def test_points_an_integrity_poll_leaves_out_go_stale() -> None:
     rec = Recorder()
     store = rec.store()
     _report(store, 0, 1)
-    store.begin_integrity()
+    poll = store.begin_integrity()
     _report(store, 0)
     rec.batches.clear()
-    store.end_integrity(completed=True)
+    store.end_integrity(poll, completed=True)
     [batch] = rec.batches
     assert [(row.index, row.stale, row.changed) for row in batch] == [(1, True, False)]
     assert [(row.index, row.stale) for row in store.rows()] == [(0, False), (1, True)]
@@ -226,9 +226,9 @@ def test_failed_integrity_poll_marks_nothing() -> None:
     rec = Recorder()
     store = rec.store()
     _report(store, 0, 1)
-    store.begin_integrity()
+    poll = store.begin_integrity()
     rec.batches.clear()
-    store.end_integrity(completed=False)
+    store.end_integrity(poll, completed=False)
     assert rec.batches == []
     assert not any(row.stale for row in store.rows())
 
@@ -237,8 +237,7 @@ def test_a_new_report_clears_stale() -> None:
     rec = Recorder()
     store = rec.store()
     _report(store, 1)
-    store.begin_integrity()
-    store.end_integrity(completed=True)
+    store.end_integrity(store.begin_integrity(), completed=True)
     _report(store, 1)
     assert not store.rows()[0].stale
 
@@ -248,7 +247,21 @@ def test_stale_points_are_not_marked_again() -> None:
     store = rec.store()
     _report(store, 1)
     for _ in range(2):
-        store.begin_integrity()
+        poll = store.begin_integrity()
         rec.batches.clear()
-        store.end_integrity(completed=True)
+        store.end_integrity(poll, completed=True)
     assert rec.batches == []
+
+
+def test_overlapping_integrity_polls_each_judge_their_own_reports() -> None:
+    rec = Recorder()
+    store = rec.store()
+    _report(store, 0, 1)
+    first = store.begin_integrity()
+    _report(store, 0, 1)
+    second = store.begin_integrity()
+    _report(store, 0)
+    store.end_integrity(first, completed=True)
+    assert not any(row.stale for row in store.rows())
+    store.end_integrity(second, completed=True)
+    assert [(row.index, row.stale) for row in store.rows()] == [(0, False), (1, True)]

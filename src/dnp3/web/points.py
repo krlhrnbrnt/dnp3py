@@ -11,7 +11,7 @@ import io
 import time
 from collections import deque
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import IntFlag, StrEnum
 from typing import Union
@@ -99,6 +99,13 @@ def _source(header: HeaderInfo | None, info: ResponseInfo) -> str:
 HISTORY_LIMIT = 1000
 
 
+@dataclass
+class IntegrityPoll:
+    """Points reported since an integrity poll began."""
+
+    seen: set[tuple[PointType, int]] = field(default_factory=set)
+
+
 class PointStore(DefaultSOEHandler):
     """A `DefaultSOEHandler` that also reports each update as table rows.
 
@@ -126,7 +133,8 @@ class PointStore(DefaultSOEHandler):
         self._history_limit = history_limit
         self._rows: dict[tuple[PointType, int], PointRow] = {}
         self._history: dict[tuple[PointType, int], deque[PointRow]] = {}
-        self._seen: set[tuple[PointType, int]] | None = None
+        # One set per integrity poll in progress; a poll may start before another ends.
+        self._polls: list[IntegrityPoll] = []
 
     def rows(self) -> list[PointRow]:
         return sorted(self._rows.values(), key=lambda row: (_ORDER[row.type], row.index))
@@ -140,15 +148,18 @@ class PointStore(DefaultSOEHandler):
         self._rows.clear()
         self._history.clear()
 
-    def begin_integrity(self) -> None:
-        """Start noting which points report, for `end_integrity()`."""
-        self._seen = set()
+    def begin_integrity(self) -> IntegrityPoll:
+        """Start noting which points report, until the returned poll is passed to `end_integrity()`."""
+        poll = IntegrityPoll()
+        self._polls.append(poll)
+        return poll
 
-    def end_integrity(self, *, completed: bool) -> None:
-        """Mark stale every point not reported since `begin_integrity()`, if the poll completed."""
-        seen, self._seen = self._seen, None
-        if not completed or seen is None:
+    def end_integrity(self, poll: IntegrityPoll, *, completed: bool) -> None:
+        """Mark stale every point not reported since `poll` began, if the poll completed."""
+        self._polls = [p for p in self._polls if p is not poll]
+        if not completed:
             return
+        seen = poll.seen
         batch = [
             replace(row, stale=True, changed=False)
             for key, row in self._rows.items()
@@ -203,8 +214,8 @@ class PointStore(DefaultSOEHandler):
             if changed:
                 row = replace(row, changed=True)
             self._rows[key] = row
-            if self._seen is not None:
-                self._seen.add(key)
+            for poll in self._polls:
+                poll.seen.add(key)
             self._history.setdefault(key, deque(maxlen=self._history_limit)).append(row)
             batch.append(row)
         if batch:

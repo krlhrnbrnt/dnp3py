@@ -306,7 +306,8 @@ async def test_download_point_history_csv(client: TestClient, peers: Peers) -> N
     response = await client.get("/download/history.csv", params={"type": "analog_input", "index": "2"})
     assert response.status == 200
     assert "attachment" in response.headers["Content-Disposition"]
-    assert "analog_input-2" in response.headers["Content-Disposition"]
+    assert "filename=dnp3-analog_input-2-" in response.headers["Content-Disposition"]
+    assert response.headers["Content-Disposition"].endswith(".csv")
     lines = (await response.text()).splitlines()
     assert lines[0].startswith("received,value") and ",4.5," in lines[1]
 

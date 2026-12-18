@@ -301,13 +301,13 @@ class Session:
     # -- actions --------------------------------------------------------------
 
     async def integrity_poll(self) -> None:
-        self._points.begin_integrity()
+        poll = self._points.begin_integrity()
         completed = False
         try:
             await self._call("integrity poll", lambda r: r.integrity_poll())
             completed = True
         finally:
-            self._points.end_integrity(completed=completed)
+            self._points.end_integrity(poll, completed=completed)
 
     async def class_poll(self, class_1: bool, class_2: bool, class_3: bool) -> None:
         await self._call("class poll", lambda r: r.class_poll(class_1=class_1, class_2=class_2, class_3=class_3))

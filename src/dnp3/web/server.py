@@ -562,6 +562,10 @@ async def _download_pcap(request: web.Request) -> web.Response:
     )
 
 
+def _history_name(point_type: PointType, index: int) -> str:
+    return f"dnp3-{point_type.value}-{index}-{time.strftime('%Y%m%d-%H%M%S')}.csv"
+
+
 async def _download_history(request: web.Request) -> web.Response:
     state = request.app[STATE]
     try:
@@ -574,7 +578,7 @@ async def _download_history(request: web.Request) -> web.Response:
     return web.Response(
         text=history_csv(state.session.points.history(point_type, index)),
         content_type="text/csv",
-        headers={"Content-Disposition": f"attachment; filename={_download_name(f'{point_type.value}-{index}.csv')}"},
+        headers={"Content-Disposition": f"attachment; filename={_history_name(point_type, index)}"},
     )
 
 
