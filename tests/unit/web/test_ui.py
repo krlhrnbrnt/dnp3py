@@ -377,3 +377,23 @@ def test_writer_form_is_held_not_looked_up() -> None:
     script = read("app.js")
     assert script.count('$("writer")') == 1
     assert 'const writerForm = $("writer");' in script
+
+
+def test_send_button_state_belongs_to_the_open_point() -> None:
+    # Every point's box reuses one Send button: busy state kept on the button would follow it to
+    # the next point, so it is drawn from that point's pending request instead.
+    script = read("app.js")
+    assert 'button: $("control-send")' not in script and "button: sendButton" not in script
+    body = function_body(script, "renderWriter")
+    assert 'sendButton.classList.toggle("busy", pending)' in body
+
+
+def test_a_press_that_starts_in_the_writer_does_not_close_it() -> None:
+    # Selecting text in a field and releasing outside the box still clicks outside it.
+    script = read("app.js")
+    assert 'document.addEventListener("pointerdown"' in script
+    assert "function insideWriter" in script and "pressedInside" in script
+
+
+def test_octet_text_starts_empty_for_each_point() -> None:
+    assert '$("control-text").value = ""' in function_body(read("app.js"), "openWriter")

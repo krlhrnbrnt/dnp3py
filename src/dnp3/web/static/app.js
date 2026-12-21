@@ -24,7 +24,7 @@ const POINT_TABS = [
 // Output point types, with the control kind the form and the server use for each.
 const CONTROL_KINDS = { binary_output: "crob", analog_output: "analog", octet_string: "octet_string" };
 const KIND_LABELS = { crob: "BO", analog: "AO", octet_string: "OS" };
-// Labels as the control form shows them, so row buttons and the log read the same.
+// Labels as the writer's operation list shows them, so its quick buttons and the log read the same.
 const optionLabels = (select) => Object.fromEntries([...select.options].map((option) => [option.value, option.textContent]));
 const OPERATION_LABELS = optionLabels($("control-code"));
 const VARIATION_LABELS = optionLabels($("control-variation"));
@@ -91,7 +91,8 @@ const state = {
   trend: null,
   loadingOlder: false,
   noOlder: false,
-  // Requests sent and not yet done, by id: { label, button, op }. `op` names a row's quick button.
+  // Requests sent and not yet done, by id: { label, button, op }. `op` names the output a control
+  // went to, as { key, code }, so the writer can show it running.
   pending: new Map(),
   nextRequest: 1,
   // The last request that finished, shown in the bar until the next one starts: { label, ok }.
@@ -140,7 +141,7 @@ function send(message) {
 }
 
 // Send a request the server reports done, and show it as running until then: on its button when
-// one stays in view, on a row's quick button by `op`, and in the bar's activity note.
+// one stays in view, in the writer by `op`, and in the bar's activity note.
 function request(message, label, { button = null, op = null } = {}) {
   const id = `r${state.nextRequest++}`;
   if (!send({ ...message, id })) return false;
@@ -168,7 +169,10 @@ function finishRequest(id, ok) {
     button.disabled = linkDown(button);
     flashOutcome(button, ok);
   }
-  if (op && op.key === writerKey()) renderWriter();
+  if (op && op.key === writerKey()) {
+    renderWriter();
+    if (op.form) flashOutcome($("control-send"), ok);
+  }
   renderActivity();
 }
 
@@ -236,7 +240,7 @@ function handle(msg) {
     case "settings":
       state.settings = msg.settings;
       renderLinkSummary();
-      // Last control cells and remembered operations belong to the configured outstation.
+      // Last control marks and remembered operations belong to the configured outstation.
       renderControls();
       renderPoints();
       break;
@@ -772,8 +776,8 @@ function renderPoints() {
     || !$("points-empty").hidden;
 }
 
-// Up and down step through the rows a click would pick and act as that click: the history,
-// the control form and the selected frame follow.
+// Up and down step through the rows a click would pick and act as that click: the history and
+// the selected frame follow.
 function stepPoint(offset) {
   const rows = [...$("point-rows").querySelectorAll("tr.pick")];
   if (!rows.length) return;
@@ -1226,6 +1230,7 @@ const FIRST_FIELDS = { analog_output: "control-value", octet_string: "control-te
 function openWriter(type, index, host) {
   state.writer = { type, index, host };
   if (type === "analog_output") $("control-value").value = initialValue(state.points.get(writerKey()));
+  $("control-text").value = "";
   $("writer-more").open = false;
   writerForm.hidden = false;
   renderWriter();
@@ -1317,12 +1322,15 @@ function renderWriter() {
   const sendButton = $("control-send");
   sendButton.hidden = kind === "crob" && !$("writer-more").open;
   sendButton.textContent = kind === "octet_string" ? "Write" : "Send";
-  sendButton.disabled = linkDown(sendButton);
+  const pending = writerPending(k);
+  sendButton.classList.toggle("busy", pending);
+  sendButton.toggleAttribute("aria-busy", pending);
+  sendButton.disabled = offline || pending;
   // An octet string is written, not selected or operated; a profile allowing one mode fixes it.
   $("control-mode").hidden = kind === "octet_string" || (point?.control_modes ?? []).length === 1;
   const result = state.lastControls[k];
   const outcome = $("writer-outcome");
-  if (writerPending(k)) {
+  if (pending) {
     outcome.replaceChildren("Running…");
   } else if (result) {
     const failed = controlFailed(result);
@@ -1346,10 +1354,17 @@ $("writer-close").addEventListener("click", closeWriter);
 // A click anywhere but the writer or a Write button closes a writer opened from a row. The path is
 // taken as dispatched, since a quick button clicked inside the writer is replaced before the click
 // reaches the document.
+function insideWriter(event) {
+  return event.composedPath().some((el) => el.id === "writer" || el.classList?.contains("ops"));
+}
+
+// Selecting text in a field and releasing outside the box clicks outside it, so a press that
+// started inside keeps the box open.
+let pressedInside = false;
+document.addEventListener("pointerdown", (event) => { pressedInside = insideWriter(event); });
 document.addEventListener("click", (event) => {
-  if (state.writer?.host !== "row") return;
-  const inside = event.composedPath().some((el) => el.id === "writer" || el.classList?.contains("ops"));
-  if (!inside) closeWriter();
+  if (state.writer?.host !== "row" || pressedInside || insideWriter(event)) return;
+  closeWriter();
 });
 
 // Operations last sent to a binary output, most recent first. Kept in this browser per outstation
@@ -1411,7 +1426,7 @@ writerForm.addEventListener("submit", (event) => {
   }
   const code = { crob: message.code, analog: "set", octet_string: "write" }[kind];
   const what = kind === "crob" ? OPERATION_LABELS[code] : code;
-  const sent = request(message, `${KIND_LABELS[kind]} ${index} ${what}`, { button: $("control-send"), op: { key, code } });
+  const sent = request(message, `${KIND_LABELS[kind]} ${index} ${what}`, { op: { key, code, form: true } });
   if (sent && kind === "crob") noteOperation(index, message.code);
 });
 

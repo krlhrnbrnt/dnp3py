@@ -105,3 +105,7 @@ def test_outcome_is_the_error_or_the_operated_points_status() -> None:
 )
 def test_analog_prefill_is_the_numeric_value_else_zero(row: Any, value: float) -> None:
     assert call("initialValue", row) == value
+
+
+def test_analog_prefill_shows_a_single_float_as_the_table_does() -> None:
+    assert call("initialValue", {"value": 12.300000190734863, "group": 40, "variation": 3}) == 12.3

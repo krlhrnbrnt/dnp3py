@@ -1,3 +1,5 @@
+import { formatValue } from "./view.js";
+
 // Decisions behind the control buttons: which operations a point offers as quick buttons, which
 // mode they use, and which result is a point's latest. No DOM here, so it runs under Node as well.
 
@@ -63,7 +65,9 @@ export function outcomeText(result) {
   return status ? pointStatus(status) : "";
 }
 
+// The value as the table shows it, so a 32-bit float is not offered back with its widening noise.
 export function initialValue(row) {
   const value = row?.value;
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+  if (typeof value !== "number" || !Number.isFinite(value)) return 0;
+  return Number(formatValue(value, row.group, row.variation));
 }
