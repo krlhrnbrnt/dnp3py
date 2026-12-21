@@ -55,6 +55,8 @@ def test_wheel_includes_static(tmp_path: Path) -> None:
         "dnp3/web/static/index.html",
         "dnp3/web/static/app.js",
         "dnp3/web/static/trend.js",
+        "dnp3/web/static/controls.js",
+        "dnp3/web/static/view.js",
         "dnp3/web/static/style.css",
     } <= set(names)
 
