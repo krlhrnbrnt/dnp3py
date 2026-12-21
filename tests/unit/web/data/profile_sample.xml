@@ -36,6 +36,10 @@
           <dataPoint>
             <index>0</index>
             <name>Trip breaker 1</name>
+            <supportedControlOperations>
+              <supportLatchOn />
+              <supportLatchOff />
+            </supportedControlOperations>
             <changeEventClass>none</changeEventClass>
           </dataPoint>
         </dataPoints>

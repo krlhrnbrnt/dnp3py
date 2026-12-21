@@ -120,7 +120,7 @@ def test_nested_names_are_not_point_fields() -> None:
     profile = parse_profile(
         doc(
             "<binaryOutputPoints><dataPoint><index>0</index>"
-            "<supportedControlOperations><name>pulse</name></supportedControlOperations>"
+            "<supportedControlOperations><supportPulseOn /></supportedControlOperations>"
             "</dataPoint></binaryOutputPoints>"
         ),
         "x.xml",
@@ -204,6 +204,8 @@ def test_dict_round_trip() -> None:
         "scale_offset": None,
         "state0": "Open",
         "state1": "Closed",
+        "control_operations": [],
+        "control_modes": [],
     }
     assert profile_from_dict(data) == profile
 
@@ -289,3 +291,82 @@ def test_point_element_without_index_is_named_in_the_error() -> None:
             ),
             "x.xml",
         )
+
+
+def _output(operations: str) -> bytes:
+    return doc(
+        "<binaryOutputPoints><dataPoints><binaryOutput><index>0</index>"
+        f"{operations}</binaryOutput></dataPoints></binaryOutputPoints>"
+    )
+
+
+def test_binary_output_lists_its_supported_operations() -> None:
+    profile = parse_profile(
+        _output(
+            "<supportedControlOperations><supportLatchOff /><supportSelectOperate />"
+            "<supportLatchOn /><supportPulseOn>false</supportPulseOn><supportTrip>0</supportTrip>"
+            "<supportClose>TRUE</supportClose><somethingElse /></supportedControlOperations>"
+        ),
+        "x.xml",
+    )
+    point = profile.points[0]
+    assert point.control_operations == ("latch_on", "latch_off", "close")
+    assert point.control_modes == ("sbo",)
+
+
+def test_operations_and_modes_come_in_a_fixed_order() -> None:
+    profile = parse_profile(
+        _output(
+            "<supportedControlOperations><supportTrip /><supportClose /><supportPulseOff /><supportPulseOn />"
+            "<supportLatchOff /><supportLatchOn /><supportDirectOperate /><supportSelectOperate />"
+            "</supportedControlOperations>"
+        ),
+        "x.xml",
+    )
+    point = profile.points[0]
+    assert point.control_operations == ("latch_on", "latch_off", "pulse_on", "pulse_off", "close", "trip")
+    assert point.control_modes == ("sbo", "direct")
+
+
+@pytest.mark.parametrize("operations", ["", "<supportedControlOperations />"])
+def test_point_without_supported_operations_lists_none(operations: str) -> None:
+    point = parse_profile(_output(operations), "x.xml").points[0]
+    assert point.control_operations == ()
+    assert point.control_modes == ()
+
+
+def test_only_binary_outputs_get_control_operations() -> None:
+    profile = parse_profile(
+        doc(
+            "<analogOutputPoints><dataPoints><analogOutput><index>0</index>"
+            "<supportedControlOperations><supportLatchOn /></supportedControlOperations>"
+            "</analogOutput></dataPoints></analogOutputPoints>"
+        ),
+        "x.xml",
+    )
+    assert profile.points[0].control_operations == ()
+
+
+def test_control_operations_survive_a_save_and_load() -> None:
+    profile = parse_profile(
+        _output("<supportedControlOperations><supportLatchOn /><supportDirectOperate /></supportedControlOperations>"),
+        "x.xml",
+    )
+    data = profile_to_dict(profile)
+    assert data["points"][0]["control_operations"] == ["latch_on"]
+    assert data["points"][0]["control_modes"] == ["direct"]
+    assert profile_from_dict(data) == profile
+
+
+def test_saved_profile_without_control_keys_loads() -> None:
+    data = {"source": "s", "points": [{"type": "binary_output", "index": 0}]}
+    point = profile_from_dict(data).points[0]
+    assert point.control_operations == ()
+    assert point.control_modes == ()
+
+
+@pytest.mark.parametrize("field, value", [("control_operations", ["jump"]), ("control_modes", "sbo")])
+def test_bad_control_operations_refused(field: str, value: object) -> None:
+    data = {"source": "s", "points": [{"type": "binary_output", "index": 0, field: value}]}
+    with pytest.raises(ProfileError, match=field):
+        profile_from_dict(data)

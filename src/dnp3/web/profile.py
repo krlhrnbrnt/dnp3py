@@ -1,8 +1,9 @@
 """The point list of a DNP3 Device Profile document (the DNP3 XML schema).
 
 Only part 5 of the profile, the data points list, is read: index, name,
-description, units, scaling and binary state names per point. Everything else
-in the document is ignored.
+description, units, scaling and binary state names per point, plus the control
+operations and modes each binary output supports (the `support*` children of
+its `supportedControlOperations`). Everything else in the document is ignored.
 
 The parser matches elements by local name and takes as points every element
 inside a `dataPoints` element, plus any `dataPoint` directly under its
@@ -39,6 +40,16 @@ _SECTIONS = {
     "analogOutputPoints": PointType.ANALOG_OUTPUT,
     "octetStringPoints": PointType.OCTET_STRING,
 }
+# Operation and mode codes in display order, keyed by the profile element that declares support.
+_OPERATIONS = {
+    "supportLatchOn": "latch_on",
+    "supportLatchOff": "latch_off",
+    "supportPulseOn": "pulse_on",
+    "supportPulseOff": "pulse_off",
+    "supportClose": "close",
+    "supportTrip": "trip",
+}
+_MODES = {"supportSelectOperate": "sbo", "supportDirectOperate": "direct"}
 _ORDER = {point_type: position for position, point_type in enumerate(PointType)}
 
 
@@ -55,6 +66,9 @@ class ProfilePoint:
         scale_offset: Offset added after scaling; None when not given.
         state0: Name of the 0 (off) state of a binary point.
         state1: Name of the 1 (on) state of a binary point.
+        control_operations: Control operations a binary output supports (latch_on, latch_off, pulse_on,
+            pulse_off, close, trip), in that order.
+        control_modes: Control modes a binary output supports (sbo, direct), in that order.
     """
 
     type: PointType
@@ -66,6 +80,8 @@ class ProfilePoint:
     scale_offset: float | None = None
     state0: str = ""
     state1: str = ""
+    control_operations: tuple[str, ...] = ()
+    control_modes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -92,6 +108,31 @@ def _children(element: ET.Element, name: str) -> Iterator[ET.Element]:
 def _fields(point: ET.Element) -> dict[str, str]:
     # Direct children only: nested elements such as a control operation's own name are not point fields.
     return {_local(child.tag): (child.text or "").strip() for child in point}
+
+
+def _supported(element: ET.Element, codes: dict[str, str]) -> tuple[str, ...]:
+    # An empty support element means supported; only an explicit false or 0 withdraws it.
+    present = {_local(child.tag) for child in element if (child.text or "").strip().lower() not in ("false", "0")}
+    return tuple(code for name, code in codes.items() if name in present)
+
+
+def _control_support(point: ET.Element) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    operations: set[str] = set()
+    modes: set[str] = set()
+    for supported in _children(point, "supportedControlOperations"):
+        operations.update(_supported(supported, _OPERATIONS))
+        modes.update(_supported(supported, _MODES))
+    return (
+        tuple(code for code in _OPERATIONS.values() if code in operations),
+        tuple(code for code in _MODES.values() if code in modes),
+    )
+
+
+def _code_list(where: str, data: Mapping[str, object], name: str, known: dict[str, str]) -> tuple[str, ...]:
+    value = data.get(name, [])
+    if not isinstance(value, list) or any(code not in known.values() for code in value):
+        raise ProfileError(f"{where}: {name} must be a list of {', '.join(known.values())}")
+    return tuple(code for code in known.values() if code in value)
 
 
 def check_index(section: str, text: object) -> int:
@@ -147,6 +188,7 @@ def _section_points(section: ET.Element, name: str, point_type: PointType) -> It
             raise ProfileError(f"{name}: index {index} appears twice")
         seen.add(index)
         where = f"{name} index {index}"
+        operations, modes = _control_support(element) if point_type is PointType.BINARY_OUTPUT else ((), ())
         point = ProfilePoint(
             type=point_type,
             index=index,
@@ -157,6 +199,8 @@ def _section_points(section: ET.Element, name: str, point_type: PointType) -> It
             scale_offset=check_number(where, "scaleOffset", fields.get("scaleOffset")),
             state0=fields.get("nameState0", ""),
             state1=fields.get("nameState1", ""),
+            control_operations=operations,
+            control_modes=modes,
         )
         yield point
         if point_type is PointType.COUNTER and fields.get("frozenCounterExists", "").lower() in ("true", "1"):
@@ -193,7 +237,15 @@ def parse_profile(data: bytes, source: str) -> PointProfile:
 def profile_to_dict(profile: PointProfile) -> dict[str, Any]:
     return {
         "source": profile.source,
-        "points": [asdict(point) | {"type": point.type.value} for point in profile.points],
+        "points": [
+            asdict(point)
+            | {
+                "type": point.type.value,
+                "control_operations": list(point.control_operations),
+                "control_modes": list(point.control_modes),
+            }
+            for point in profile.points
+        ],
     }
 
 
@@ -231,6 +283,8 @@ def profile_from_dict(data: Mapping[str, object]) -> PointProfile:
                 scale_offset=check_number(where, "scale_offset", item.get("scale_offset")),
                 state0=_text(where, item, "state0"),
                 state1=_text(where, item, "state1"),
+                control_operations=_code_list(where, item, "control_operations", _OPERATIONS),
+                control_modes=_code_list(where, item, "control_modes", _MODES),
             )
         )
     return PointProfile(source, sorted_unique(points))
