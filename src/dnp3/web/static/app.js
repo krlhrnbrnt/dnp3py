@@ -2,6 +2,7 @@
 // renders what it sends and sends user actions back. Everything that came from
 // the outstation is inserted as text, never as markup.
 
+import { controlKey, lastControls, outstationLabel, quickMode, quickOperations, rememberOperation } from "./controls.js";
 import { analyse, niceTicks, trendable } from "./trend.js";
 
 const $ = (id) => document.getElementById(id);
@@ -16,6 +17,13 @@ const POINT_TABS = [
   ["frozen_counter", "Frozen counters"],
   ["octet_string", "Octet strings"],
 ];
+// Output point types, with the control kind the form and the server use for each.
+const CONTROL_KINDS = { binary_output: "crob", analog_output: "analog", octet_string: "octet_string" };
+const KIND_LABELS = { crob: "BO", analog: "AO", octet_string: "OS" };
+// Labels as the control form shows them, so row buttons and the log read the same.
+const optionLabels = (select) => Object.fromEntries([...select.options].map((option) => [option.value, option.textContent]));
+const OPERATION_LABELS = optionLabels($("control-code"));
+const VARIATION_LABELS = optionLabels($("control-variation"));
 const SCAN_KINDS = [
   ["integrity", "Integrity"],
   ["class1", "Class 1"],
@@ -31,7 +39,8 @@ const BAD_IIN = new Set([
 ]);
 const BAD_FLAGS = new Set(["COMM_LOST", "REMOTE_FORCED", "LOCAL_FORCED", "OVER_RANGE", "REFERENCE_ERR", "RESTART"]);
 const MAX_LOG_ROWS = 5000;
-const MAX_RESULTS = 10;
+// Matches the server's control log limit.
+const MAX_CONTROLS = 200;
 // Matches the server's per-point history limit.
 const MAX_HISTORY = 1000;
 const PAGE = 500;
@@ -60,6 +69,10 @@ const state = {
   search: "",
   // Point whose history is open: { key, type, index, rows }, rows oldest first.
   history: null,
+  // Every control result the server holds, oldest first.
+  controls: [],
+  // Newest result per point key among those sent to the configured outstation.
+  lastControls: {},
   // Tab shown in the panel under the points: "frames", "history" or "control".
   panelTab: localStorage.getItem("panel-tab") || "frames",
   // "table" or "trend"; numeric points only offer the trend.
@@ -107,9 +120,10 @@ function showBanner(message, kind = "error") {
 function send(message) {
   if (state.ws && state.ws.readyState === WebSocket.OPEN) {
     state.ws.send(JSON.stringify(message));
-  } else {
-    showBanner("The page lost its connection to the server. It reconnects every 2 seconds.");
+    return true;
   }
+  showBanner("The page lost its connection to the server. It reconnects every 2 seconds.");
+  return false;
 }
 
 function openSocket() {
@@ -134,6 +148,8 @@ function handle(msg) {
       state.points = new Map(msg.points.map((row) => [key(row), row]));
       if (state.history) send({ type: "history", point_type: state.history.type, index: state.history.index });
       renderProfile(msg.profile);
+      state.controls = msg.controls;
+      renderControls();
       renderStats(msg.stats);
       state.log = [];
       state.noOlder = false;
@@ -147,6 +163,9 @@ function handle(msg) {
     case "settings":
       state.settings = msg.settings;
       renderLinkSummary();
+      // Last control cells and remembered operations belong to the configured outstation.
+      renderControls();
+      renderPoints();
       break;
     case "scans":
       setScans(msg.scans);
@@ -182,7 +201,13 @@ function handle(msg) {
       }
       break;
     case "command_result":
-      addResult(msg.result);
+      state.controls.push(msg.result);
+      if (state.controls.length > MAX_CONTROLS) state.controls.splice(0, state.controls.length - MAX_CONTROLS);
+      renderControls();
+      break;
+    case "control_log_cleared":
+      state.controls = [];
+      renderControls();
       break;
     case "error":
       showBanner(msg.message);
@@ -191,6 +216,8 @@ function handle(msg) {
       break;
     case "profile":
       renderProfile(msg.profile);
+      // The log names points from the profile.
+      renderControls();
       break;
     case "points_cleared":
       state.points.clear();
@@ -269,7 +296,8 @@ function renderStatus(status) {
   $("disconnect-button").textContent = retrying ? "Stop retrying" : "Disconnect";
   renderLinkSummary();
   const online = status.state === "online";
-  for (const button of document.querySelectorAll("[data-read], [data-action], #range-form button, #control-form button")) {
+  const linkButtons = "[data-read], [data-action], #range-form button, #control-form button, #point-rows .ops button";
+  for (const button of document.querySelectorAll(linkButtons)) {
     button.disabled = !online;
   }
   $("iin").replaceChildren(...status.iin.map((name) => h("span", { class: BAD_IIN.has(name) ? "bad" : "" }, name)));
@@ -578,6 +606,23 @@ function pointRow(k, flash) {
     pickable && "pick", flash && "flash", !row && "missing", extra && "extra", selected && "selected", stale && "stale",
   ].filter(Boolean);
   const named = stateName(row, point);
+  const kind = CONTROL_KINDS[type];
+  const offline = state.status.state !== "online";
+  // Operating from a row must not pick it: the selected point and the panel tab stay as they are.
+  const operate = (action) => (event) => {
+    event.stopPropagation();
+    action();
+  };
+  const openForm = operate(() => openControlForm(type, index));
+  const ops = kind === "crob"
+    ? [
+      ...quickOperations(point, recentOperations(index)).map((code) => h("button", {
+        type: "button", disabled: offline, onclick: operate(() => quickSend(index, code)),
+      }, OPERATION_LABELS[code])),
+      h("button", { type: "button", disabled: offline, title: "Other operations",
+        "aria-label": "Other operations", onclick: openForm }, "…"),
+    ]
+    : kind ? h("button", { type: "button", disabled: offline, onclick: openForm }, "Set…") : "";
   return h("tr", { class: classes.join(" "), "data-key": k,
     title: stale ? "Stale: the last integrity poll did not report this point" : null,
     onclick: () => pickable && pickPoint({ type, index, frame: row ? row.frame : null }) },
@@ -592,12 +637,25 @@ function pointRow(k, flash) {
     h("td", { title: row ? row.timestamp_quality : null }, row && row.timestamp ? clock(row.timestamp) : ""),
     h("td", {}, row ? row.source : ""),
     h("td", {}, row && row.group ? `g${row.group}v${row.variation}` : ""),
+    lastControlCell(k),
+    h("td", { class: "op-col ops" }, ops),
   );
+}
+
+// Keyboard focus on a row button survives the row being drawn again.
+function redrawRow(k, flash = false) {
+  const old = $("point-rows").querySelector(`tr[data-key="${CSS.escape(k)}"]`);
+  if (!old) return;
+  const focused = old.contains(document.activeElement) ? document.activeElement.textContent : null;
+  const row = pointRow(k, flash);
+  old.replaceWith(row);
+  if (focused !== null) [...row.querySelectorAll("button")].find((button) => button.textContent === focused)?.focus();
 }
 
 function renderPoints() {
   const keys = tabKeys(state.tab);
   $("point-rows").replaceChildren(...keys.map((k) => pointRow(k, false)));
+  $("points-table").classList.toggle("no-ops", !Object.hasOwn(CONTROL_KINDS, state.tab));
   const scaledTab = [...state.profile.values()].some((point) => point.type === state.tab && hasScaling(point));
   $("points-table").classList.toggle("no-scaled", !scaledTab);
   $("points-table").classList.toggle("no-profile", !state.profileLoaded);
@@ -643,9 +701,7 @@ function updatePoints(rows) {
     return;
   }
   for (const row of rows) {
-    if (row.type !== state.tab) continue;
-    const old = $("point-rows").querySelector(`tr[data-key="${CSS.escape(key(row))}"]`);
-    if (old) old.replaceWith(pointRow(key(row), row.changed));
+    if (row.type === state.tab) redrawRow(key(row), row.changed);
   }
 }
 
@@ -706,6 +762,7 @@ function closeHistory() {
 $("history-close").addEventListener("click", (event) => {
   event.stopPropagation();
   closeHistory();
+  $("tab-frames").focus();
 });
 // The × is a span, out of the tab order; Delete on the focused tab closes the history instead.
 $("tab-history").addEventListener("keydown", (event) => {
@@ -1016,17 +1073,64 @@ new ResizeObserver(() => {
 function pickPoint(row) {
   openHistory(row.type, row.index);
   if (state.panelTab !== "control") showPanelTab("history");
-  const kinds = { binary_output: "crob", analog_output: "analog", octet_string: "octet_string" };
-  if (Object.hasOwn(kinds, row.type)) {
-    const kind = kinds[row.type];
-    $("control-form").querySelector(`input[name="kind"][value="${kind}"]`).checked = true;
-    showControlFields();
-    $("control-index").value = row.index;
-  }
+  if (Object.hasOwn(CONTROL_KINDS, row.type)) setControlTarget(row.type, row.index);
   if (row.frame !== null) selectEntry(row.frame, false);
 }
 
 // -- Controls ----------------------------------------------------------------
+
+function setControlTarget(type, index) {
+  $("control-form").querySelector(`input[name="kind"][value="${CONTROL_KINDS[type]}"]`).checked = true;
+  showControlFields();
+  $("control-index").value = index;
+}
+
+const FIRST_FIELDS = { binary_output: "control-code", analog_output: "control-value", octet_string: "control-text" };
+
+// The row's "…" and "Set…": the form for that point, focused on the field the user changes first.
+function openControlForm(type, index) {
+  setPanelCollapsed(false);
+  showPanelTab("control");
+  setControlTarget(type, index);
+  $(FIRST_FIELDS[type]).focus();
+}
+
+// Operations last sent to a binary output, most recent first. Kept in this browser per outstation
+// and point, so a point's quick buttons offer what was last used on it.
+function recentKey(index) {
+  return `recent-ops:${outstationLabel(state.settings.connection)}:${index}`;
+}
+
+function recentOperations(index) {
+  if (!state.settings) return [];
+  try {
+    const stored = JSON.parse(localStorage.getItem(recentKey(index)) ?? "[]");
+    return Array.isArray(stored) ? stored.filter((code) => Object.hasOwn(OPERATION_LABELS, code)) : [];
+  } catch {
+    return [];
+  }
+}
+
+function noteOperation(index, code) {
+  if (!state.settings) return;
+  localStorage.setItem(recentKey(index), JSON.stringify(rememberOperation(recentOperations(index), code)));
+  if (state.tab === "binary_output") redrawRow(`binary_output:${index}`);
+}
+
+// A quick button takes its operation from the button and the pulse timing from the form.
+function quickSend(index, code) {
+  const sent = send({
+    type: "command",
+    kind: "crob",
+    index,
+    mode: quickMode(state.profile.get(`binary_output:${index}`), $("control-sbo").checked),
+    code,
+    on_time: Number($("control-on-time").value),
+    off_time: Number($("control-off-time").value),
+    count: Number($("control-count").value),
+  });
+  if (sent) noteOperation(index, code);
+}
 
 function showControlFields() {
   const kind = $("control-form").querySelector('input[name="kind"]:checked').value;
@@ -1069,35 +1173,80 @@ $("control-form").addEventListener("submit", (event) => {
   } else {
     Object.assign(message, { value: Number($("control-value").value), variation: Number($("control-variation").value) });
   }
-  send(message);
+  if (send(message) && kind === "crob") noteOperation(message.index, message.code);
 });
 
-function describeRequest(request) {
-  const mode = request.mode === "direct" ? "direct" : "select/operate";
-  if (request.kind === "octet_string") return `OS ${request.index} = "${request.text}" (write)`;
-  if (request.kind === "crob") return `BO ${request.index} ${request.code.replace("_", " ")} (${mode})`;
-  return `AO ${request.index} = ${request.value} (${mode})`;
+// -- Control log -------------------------------------------------------------
+
+const controlFailed = (result) => Boolean(result.error) || result.points.some((p) => p.status !== "SUCCESS");
+const pointStatus = (p) => (p.status === "SUCCESS" ? "success" : `${p.state} ${p.status}`);
+
+function commandText(request) {
+  if (request.kind === "crob") {
+    const label = OPERATION_LABELS[request.code] ?? request.code;
+    return `${label}, on ${request.on_time} ms, off ${request.off_time} ms, count ${request.count}`;
+  }
+  if (request.kind === "analog") {
+    return `${request.value} as ${VARIATION_LABELS[request.variation] ?? `variation ${request.variation}`}`;
+  }
+  return `"${request.text}"`;
 }
 
-function addResult(result) {
-  const failed = result.error || result.points.some((p) => p.status !== "SUCCESS");
-  const outcome = result.error
-    ? result.error
-    : result.points.map((p) => `${p.index}: ${p.status === "SUCCESS" ? "success" : `${p.state} ${p.status}`}`).join(", ");
-  const item = h("li", { class: failed ? "failed" : "" },
-    h("span", { class: "when" }, clock(result.time, false)),
-    h("span", { class: "what" }, describeRequest(result.request)),
-    h("span", { class: "outcome" }, outcome));
-  const list = $("command-results");
-  list.prepend(item);
-  while (list.children.length > MAX_RESULTS) list.lastElementChild.remove();
-  $("results-clear").hidden = false;
+function modeText(request) {
+  if (request.kind === "octet_string") return "write";
+  return request.mode === "direct" ? "direct" : "select/operate";
 }
 
-$("results-clear").addEventListener("click", () => {
-  $("command-results").replaceChildren();
-  $("results-clear").hidden = true;
-});
+function frameLink(number) {
+  return h("button", { type: "button", class: "frame-link", title: `Show frame ${number}`, onclick: () => showFrame(number) },
+    number);
+}
+
+// A control sent to another outstation names it, since this page's profile does not describe it.
+function controlRow(result, here) {
+  const { request, frames } = result;
+  const own = result.outstation === here;
+  const point = own ? state.profile.get(controlKey(request)) : undefined;
+  const name = point ? ` ${point.name}` : "";
+  const where = own ? "" : ` @ ${result.outstation}`;
+  return h("tr", { class: controlFailed(result) ? "failed" : "" },
+    h("td", {}, clock(result.time, false)),
+    h("td", {}, `${KIND_LABELS[request.kind]} ${request.index}${name}${where}`),
+    h("td", {}, commandText(request)),
+    h("td", {}, modeText(request)),
+    h("td", { class: "outcome" }, result.error ?? result.points.map((p) => `${p.index}: ${pointStatus(p)}`).join(", ")),
+    h("td", {}, !frames ? "" : frames[0] === frames[1] ? frameLink(frames[0])
+      : [frameLink(frames[0]), "–", frameLink(frames[1])]),
+  );
+}
+
+// The newest control sent to this point at the configured outstation and how it went.
+function lastControlCell(k) {
+  const result = state.lastControls[k];
+  if (!result) return h("td", { class: "op-col last-control" });
+  const { request } = result;
+  const what = request.kind === "crob" ? OPERATION_LABELS[request.code] ?? request.code
+    : request.kind === "analog" ? `= ${request.value}` : `"${request.text}"`;
+  const status = result.points.find((p) => p.index === request.index);
+  const outcome = result.error ?? (status ? pointStatus(status) : "");
+  return h("td", {
+    class: `op-col last-control${controlFailed(result) ? " failed" : ""}`,
+    title: `${clock(result.time, false)} ${commandText(request)} (${modeText(request)}): ${outcome}`,
+  }, `${what} · ${outcome}`);
+}
+
+function renderControls() {
+  const here = state.settings ? outstationLabel(state.settings.connection) : null;
+  state.lastControls = lastControls(state.controls, here);
+  $("control-rows").replaceChildren(...state.controls.slice().reverse().map((result) => controlRow(result, here)));
+  $("control-empty").hidden = state.controls.length > 0;
+  $("control-clear").disabled = state.controls.length === 0;
+  for (const cell of $("point-rows").querySelectorAll("td.last-control")) {
+    cell.replaceWith(lastControlCell(cell.parentElement.dataset.key));
+  }
+}
+
+$("control-clear").addEventListener("click", () => send({ type: "control_log_clear" }));
 
 // -- Frame log ---------------------------------------------------------------
 
@@ -1198,6 +1347,7 @@ $("log-clear").addEventListener("click", () => send({ type: "log_clear" }));
 const PANEL_TABS = {
   frames: ["tab-frames", "frames-tools", "log-panes"],
   history: ["tab-history", "history-tools", "history-body"],
+  control: ["tab-control", "control-tools", "control-body"],
 };
 
 // Frame rows keep arriving while the log is hidden, so showing it again lands on the newest.
@@ -1319,4 +1469,5 @@ function resizer(divider, target, min) {
 resizer($("divider"), $("panel"), 120);
 
 renderTabs();
+renderControls();
 openSocket();

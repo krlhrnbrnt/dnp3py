@@ -76,13 +76,6 @@ def test_octet_string_control_present() -> None:
     assert 'id="control-mode"' in index
 
 
-def test_control_results_can_be_cleared() -> None:
-    index = (STATIC / "index.html").read_text(encoding="utf-8")
-    assert re.search(r'<button type="button" id="results-clear"[^>]*hidden', index)
-    script = (STATIC / "app.js").read_text(encoding="utf-8")
-    assert '$("results-clear").addEventListener("click"' in script
-
-
 def read(name: str) -> str:
     return (STATIC / name).read_text(encoding="utf-8")
 
@@ -305,5 +298,28 @@ def test_picking_a_point_neither_expands_the_panel_nor_leaves_control() -> None:
 def test_frame_numbers_open_the_frames_tab() -> None:
     script = read("app.js")
     assert "showFrame(" in function_body(script, "historyRow")
+    assert "showFrame(" in function_body(script, "renderTrend()")
     css = read("style.css")
     assert ".panel-collapsed #divider" in css
+
+
+def test_control_form_and_log_sit_in_the_control_tab() -> None:
+    index = read("index.html")
+    panel = index[index.index('id="panel"') :]
+    for element_id in ("tab-control", "control-body", "control-form", "control-rows", "control-empty", "control-clear"):
+        assert f'id="{element_id}"' in panel, element_id
+    assert 'class="control"' not in index and 'id="command-results"' not in index
+    script = read("app.js")
+    assert 'from "./controls.js"' in script
+    assert 'case "control_log_cleared"' in script and '"control_log_clear"' in script
+    assert "msg.controls" in function_body(script, "handle")
+
+
+def test_output_rows_get_operate_buttons_that_do_not_pick_the_row() -> None:
+    script = read("app.js")
+    row = function_body(script, "pointRow")
+    assert "quickOperations(" in row and "stopPropagation" in row and "openControlForm(" in row
+    assert "quickMode(" in function_body(script, "quickSend")
+    assert "rememberOperation(" in script and "recent-ops:" in script
+    css = read("style.css")
+    assert ".no-ops .op-col" in css
