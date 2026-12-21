@@ -4,7 +4,7 @@
 
 import { controlKey, lastControls, outstationLabel, quickMode, quickOperations, rememberOperation } from "./controls.js";
 import { analyse, niceTicks, trendable } from "./trend.js";
-import { badFlag, formatValue, pointShown } from "./view.js";
+import { badFlag, formatValue, frameGaps, gapText, pointShown } from "./view.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -1292,7 +1292,7 @@ function visible(entry) {
   return !state.filter || entry.summary.toLowerCase().includes(state.filter);
 }
 
-function logRow(entry) {
+function logRow(entry, gap) {
   const cls = [
     entry.kind === "event" ? "event" : (entry.direction || "").toLowerCase(),
     entry.error ? "err" : "",
@@ -1303,6 +1303,7 @@ function logRow(entry) {
     onclick: entry.kind === "frame" ? () => selectEntry(entry.number, false) : undefined },
     h("td", { class: "r" }, entry.number),
     h("td", {}, clock(entry.time)),
+    h("td", { class: "r gap" }, gapText(gap)),
     h("td", {}, entry.direction || ""),
     h("td", { class: "r" }, entry.kind === "frame" ? entry.length : ""),
     h("td", { title: entry.summary }, entry.summary),
@@ -1323,12 +1324,24 @@ function trim() {
   return false;
 }
 
+// Rows for entries in log order, each timed from the frame before it in the whole log.
+function logRows(entries, before) {
+  const gaps = frameGaps(entries, before);
+  return entries.map((entry, i) => [entry, gaps[i]]).filter(([entry]) => visible(entry))
+    .map(([entry, gap]) => logRow(entry, gap));
+}
+
+function lastFrame() {
+  return state.log.findLast((entry) => entry.kind === "frame") ?? null;
+}
+
 function appendLog(entries, full) {
   const follow = atBottom();
+  const before = lastFrame();
   state.log.push(...entries);
   const trimmed = trim();
   if (full || trimmed) renderLog();
-  else if (!state.paused) $("log-list").append(...entries.filter(visible).map(logRow));
+  else if (!state.paused) $("log-list").append(...logRows(entries, before));
   if (!state.paused && (follow || full)) $("log-scroll").scrollTop = $("log-scroll").scrollHeight;
 }
 
@@ -1341,12 +1354,13 @@ function prependLog(entries) {
   const box = $("log-scroll");
   const before = box.scrollHeight;
   state.log.unshift(...entries);
-  $("log-list").prepend(...entries.filter(visible).map(logRow));
+  // The row that was first now has a frame before it, so its gap changes too.
+  renderLog();
   box.scrollTop += box.scrollHeight - before;
 }
 
 function renderLog() {
-  $("log-list").replaceChildren(...state.log.filter(visible).map(logRow));
+  $("log-list").replaceChildren(...logRows(state.log, null));
 }
 
 $("log-scroll").addEventListener("scroll", () => {

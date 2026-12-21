@@ -429,11 +429,12 @@ tr.flash { animation: flash 1.2s ease-out; }
 #log-pause[aria-pressed="true"] { background: var(--rx-soft); border-color: var(--rx); color: var(--rx); }
 .log-panes { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 0.9fr); background: var(--sheet); }
 .log-list-wrap { border-right: 1px solid var(--line); }
-.log-table td:nth-child(5) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 0; width: 100%; }
-.log-table tr.tx td:nth-child(3) { color: var(--tx); font-weight: 600; }
-.log-table tr.rx td:nth-child(3) { color: var(--rx); font-weight: 600; }
+.log-table td:nth-child(6) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 0; width: 100%; }
+.log-table tr.tx td:nth-child(4) { color: var(--tx); font-weight: 600; }
+.log-table tr.rx td:nth-child(4) { color: var(--rx); font-weight: 600; }
 .log-table tr.event td { color: var(--muted); font-style: italic; }
 .log-table tr.err td { color: var(--error); }
+.log-table td.gap { color: var(--muted); white-space: nowrap; }
 .log-table tr.selected td { color: var(--ink); }
 
 .decode { padding: 8px 12px; border-right: 1px solid var(--line); font: 12px/1.5 var(--mono); }
