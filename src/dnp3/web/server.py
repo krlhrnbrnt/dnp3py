@@ -75,6 +75,7 @@ _MAX_COUNT = 255
 _MAX_MILLIS = 0xFFFFFFFF
 _MAX_GROUP = 255
 _MAX_FILE_NAME = 255
+_MAX_REQUEST_ID = 64
 # Base64 grows data by 4/3; checking the text length first avoids decoding an oversized upload.
 _MAX_PROFILE_BASE64 = 4 * -(-MAX_PROFILE_BYTES // 3)
 # A profile upload is the largest message a browser sends; aiohttp's default 4 MiB limit would close the socket.
@@ -110,6 +111,16 @@ def _bool(msg: Mapping[str, Any], name: str) -> bool:
     if not isinstance(value, bool):
         raise MessageError(f"{name} must be true or false")
     return value
+
+
+def _request_id(msg: Mapping[str, Any]) -> str | None:
+    """The page's id for a request, echoed in the "done" reply once the request has finished."""
+    if "id" not in msg:
+        return None
+    request_id = msg["id"]
+    if not isinstance(request_id, str) or not 1 <= len(request_id) <= _MAX_REQUEST_ID:
+        raise MessageError(f"id must be text of 1 to {_MAX_REQUEST_ID} characters")
+    return request_id
 
 
 def _choice(msg: Mapping[str, Any], name: str, options: tuple[str, ...], default: str | None = None) -> str:
@@ -379,6 +390,7 @@ class WebState:
 
     async def handle(self, ws: web.WebSocketResponse, text: str) -> None:
         msg_type: str | None = None
+        request_id: str | None = None
         try:
             try:
                 msg = json.loads(text)
@@ -388,20 +400,35 @@ class WebState:
             if not isinstance(kind, str):
                 raise MessageError("message must be an object with a type")
             msg_type = kind
+            request_id = _request_id(msg)
             handler = self._handlers().get(kind)
             if handler is None:
                 raise MessageError(f"unknown message type {kind!r}")
             action = handler(ws, msg)
             if action is not None:
-                self.spawn(self._run(ws, kind, action))
+                self.spawn(self._run(ws, kind, action, request_id))
+            else:
+                await self._done(ws, kind, request_id, ok=True)
         except (MessageError, SettingsError, ProfileError, SessionError, KeyError) as exc:
             await self._error(ws, msg_type, exc)
+            await self._done(ws, msg_type, request_id, ok=False)
 
-    async def _run(self, ws: web.WebSocketResponse, msg_type: str, action: Awaitable[Any]) -> None:
+    async def _run(
+        self, ws: web.WebSocketResponse, msg_type: str, action: Awaitable[Any], request_id: str | None
+    ) -> None:
         try:
             await action
         except Exception as exc:
             await self._error(ws, msg_type, exc)
+            await self._done(ws, msg_type, request_id, ok=False)
+        else:
+            await self._done(ws, msg_type, request_id, ok=True)
+
+    @staticmethod
+    async def _done(ws: web.WebSocketResponse, msg_type: str | None, request_id: str | None, *, ok: bool) -> None:
+        # Only the page that sent the request learns it finished, so only its button stops waiting.
+        if request_id is not None and not ws.closed:
+            await ws.send_json({"type": "done", "id": request_id, "ok": ok, "request_type": msg_type})
 
     @staticmethod
     async def _error(ws: web.WebSocketResponse, msg_type: str | None, exc: BaseException) -> None:

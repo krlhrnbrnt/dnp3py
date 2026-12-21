@@ -162,6 +162,59 @@ async def test_bad_message_gets_error_and_socket_stays_open(client: TestClient, 
     assert (await receive(ws, "log_page"))["entries"] == []
 
 
+async def test_request_with_id_is_acknowledged_when_finished(client: TestClient, peers: Peers) -> None:
+    ws = await connected(client)
+    responder = answer_requests(peers.peers[-1], 1)
+    await ws.send_json({"type": "read", "kind": "class", "class_1": True, "id": "r1"})
+    done = await receive(ws, "done")
+    await responder
+    assert done == {"type": "done", "id": "r1", "ok": True, "request_type": "read"}
+
+
+async def test_failed_request_with_id_is_acknowledged_after_its_error(client: TestClient) -> None:
+    ws = await client.ws_connect("/ws")
+    await receive(ws, "snapshot")
+    await ws.send_json({"type": "read", "kind": "integrity", "id": "r2"})
+    kinds = []
+    while "done" not in kinds:
+        msg = json.loads((await asyncio.wait_for(ws.receive(), 3.0)).data)
+        kinds.append(msg["type"])
+        if msg["type"] == "done":
+            assert msg == {"type": "done", "id": "r2", "ok": False, "request_type": "read"}
+    assert kinds.index("error") < kinds.index("done")
+
+
+async def test_refused_message_with_id_is_acknowledged(client: TestClient) -> None:
+    ws = await client.ws_connect("/ws")
+    await receive(ws, "snapshot")
+    await ws.send_json({"type": "read", "kind": "weird", "id": "r3"})
+    assert (await receive(ws, "done"))["ok"] is False
+
+
+async def test_instant_request_with_id_is_acknowledged(client: TestClient) -> None:
+    ws = await client.ws_connect("/ws")
+    await receive(ws, "snapshot")
+    await ws.send_json({"type": "stats_reset", "id": "r4"})
+    assert (await receive(ws, "done"))["ok"] is True
+
+
+@pytest.mark.parametrize("bad_id", [5, "", "x" * 65, None])
+async def test_bad_request_id_refused(client: TestClient, bad_id: Any) -> None:
+    ws = await client.ws_connect("/ws")
+    await receive(ws, "snapshot")
+    await ws.send_json({"type": "stats_reset", "id": bad_id})
+    assert "id" in (await receive(ws, "error"))["message"]
+
+
+async def test_request_without_id_gets_no_acknowledgement(client: TestClient) -> None:
+    ws = await client.ws_connect("/ws")
+    await receive(ws, "snapshot")
+    await ws.send_json({"type": "stats_reset"})
+    await ws.send_json({"type": "log_page", "before": 1, "limit": 10})
+    while (msg := json.loads((await asyncio.wait_for(ws.receive(), 3.0)).data))["type"] != "log_page":
+        assert msg["type"] != "done"
+
+
 async def test_connect_saves_settings(client: TestClient, tmp_path: Path) -> None:
     await connected(client)
     saved = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
