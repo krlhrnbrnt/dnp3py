@@ -4,6 +4,7 @@
 
 import { controlKey, lastControls, outstationLabel, quickMode, quickOperations, rememberOperation } from "./controls.js";
 import { analyse, niceTicks, trendable } from "./trend.js";
+import { badFlag, formatValue } from "./view.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -37,7 +38,6 @@ const BAD_IIN = new Set([
   "DEVICE_TROUBLE", "NO_FUNC_CODE_SUPPORT", "OBJECT_UNKNOWN", "PARAMETER_ERROR",
   "EVENT_BUFFER_OVERFLOW", "ALREADY_EXECUTING", "CONFIG_CORRUPT",
 ]);
-const BAD_FLAGS = new Set(["COMM_LOST", "REMOTE_FORCED", "LOCAL_FORCED", "OVER_RANGE", "REFERENCE_ERR", "RESTART"]);
 const MAX_LOG_ROWS = 5000;
 // Matches the server's control log limit.
 const MAX_CONTROLS = 200;
@@ -567,6 +567,14 @@ function scaled(row, point) {
   return String(Number(value.toPrecision(12)));
 }
 
+// A shortened value keeps the value as received in its tooltip.
+function valueCell(row, ...extra) {
+  if (!row) return h("td", { class: "r" }, "—");
+  const text = formatValue(row.value, row.group, row.variation);
+  const full = String(row.value);
+  return h("td", { class: "r", title: text === full ? null : `Received as ${full}` }, text, ...extra);
+}
+
 function stateName(row, point) {
   if (!row || !point || typeof row.value !== "boolean") return "";
   return row.value ? point.state1 : point.state0;
@@ -629,11 +637,11 @@ function pointRow(k, flash) {
     h("td", { class: "r" }, index),
     h("td", { class: "profile-col", title: point ? point.description || null : null },
       point ? point.name : extra ? "not in profile" : ""),
-    h("td", { class: "r" }, row ? String(row.value) : "—", named ? h("span", { class: "state" }, ` ${named}`) : ""),
+    valueCell(row, named ? h("span", { class: "state" }, ` ${named}`) : ""),
     h("td", { class: "r scaled" }, scaled(row, point)),
     h("td", { class: "profile-col" }, point ? point.units : ""),
     h("td", {}, row ? row.flags.map((flag, i) =>
-      [i ? " " : "", h("span", { class: BAD_FLAGS.has(flag) ? "bad-flag" : "" }, flag)]) : ""),
+      [i ? " " : "", h("span", { class: badFlag(flag) ? "bad-flag" : "" }, flag)]) : ""),
     h("td", { title: row ? row.timestamp_quality : null }, row && row.timestamp ? clock(row.timestamp) : ""),
     h("td", {}, row ? row.source : ""),
     h("td", {}, row && row.group ? `g${row.group}v${row.variation}` : ""),
@@ -785,9 +793,9 @@ function appendHistory(rows) {
 function historyRow(row) {
   return h("tr", { class: row.frame !== null ? "pick" : "", onclick: () => row.frame !== null && showFrame(row.frame) },
     h("td", {}, clock(row.received)),
-    h("td", { class: "r" }, String(row.value)),
+    valueCell(row),
     h("td", {}, row.flags.map((flag, i) =>
-      [i ? " " : "", h("span", { class: BAD_FLAGS.has(flag) ? "bad-flag" : "" }, flag)])),
+      [i ? " " : "", h("span", { class: badFlag(flag) ? "bad-flag" : "" }, flag)])),
     h("td", { title: row.timestamp_quality }, row.timestamp ? clock(row.timestamp) : ""),
     h("td", {}, row.source),
     h("td", {}, row.group ? `g${row.group}v${row.variation}` : ""),
