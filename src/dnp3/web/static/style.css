@@ -294,13 +294,12 @@ details.align-end > .menu-panel { left: auto; right: 0; }
 .grid tbody tr.extra td.profile-col { color: var(--error); font-style: italic; }
 .grid .state { color: var(--muted); }
 .grid tbody tr.stale td, .grid.link-down tbody td { color: var(--muted); font-style: italic; }
-/* Last control and Operate columns, on output tabs only. */
+/* Write column, on output tabs only: the button and the last control's mark. */
 .grid.no-ops .op-col { display: none; }
-.grid td.last-control { max-width: 18em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--ok); }
-.grid td.last-control.failed { color: var(--error); font-weight: 600; }
-.grid td.ops { width: 1%; text-align: right; }
+.grid td.ops { width: 1%; }
 .ops button { padding: 0 7px; font: 12px/1.5 var(--sans); }
-.ops button + button { margin-left: 4px; }
+.ops .mark { margin-left: 6px; color: var(--ok); cursor: help; }
+.ops .mark.failed { color: var(--error); font-weight: 600; }
 
 /* Panel under the points: one height for every tab; a header row of tabs, the active tab's tools
    and the collapse toggle, then the active tab's body. */
@@ -405,13 +404,31 @@ tr.flash { animation: flash 1.2s ease-out; }
 
 .empty { color: var(--muted); padding: 10px 12px; margin: 0; }
 
-/* Control tab: the form on one wrapping line, then the log of every control sent. */
+/* Control tab: the log of every control sent. */
 .control-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .control-body .scroll { flex: 1; }
-.control-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; padding: 8px 10px; border-bottom: 1px solid var(--hairline); }
-.control-form .fields-group { display: contents; }
-.control-form .seg label, .control-form .check { padding-top: 4px; padding-bottom: 4px; }
-.control-form .text-field { width: 22em; }
+
+/* The writer box, under an output's row. */
+.grid tbody tr.writer-row, .grid tbody tr.writer-row:hover { background: none; cursor: default; }
+.grid.data tbody tr.writer-row > td { padding: 2px 10px 8px; white-space: normal; font: 13px/1.4 var(--sans); }
+.writer {
+  display: flex; flex-direction: column; gap: 6px; max-width: 56em; padding: 8px 10px;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--panel); box-shadow: var(--shadow);
+}
+.writer-head { display: flex; align-items: center; gap: 8px; }
+.writer-title { font-weight: 600; }
+.writer-title .extra { color: var(--error); font-style: italic; font-weight: normal; }
+.writer-close { margin-left: auto; }
+.writer-fields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; }
+.writer .fields-group { display: contents; }
+.writer .check { padding-top: 4px; padding-bottom: 4px; }
+.writer .text-field { width: 22em; }
+.writer-quick { display: flex; gap: 6px; }
+.writer-more > summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.writer-more[open] > summary { margin-bottom: 6px; }
+.writer-outcome { font-size: 12px; color: var(--muted); min-height: 1.4em; }
+.writer-outcome .ok { color: var(--ok); }
+.writer-outcome .failed { color: var(--error); font-weight: 600; }
 .control-table td.outcome { color: var(--ok); }
 .control-table tr.failed td.outcome { color: var(--error); font-weight: 600; }
 .frame-link { display: inline; padding: 0 2px; border: 0; background: none; color: var(--tx); font: inherit; text-decoration: underline; }
@@ -475,8 +492,6 @@ button.primary.done-ok::after, button.primary.done-failed::after { color: inheri
 .activity { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 22em; }
 .activity.ok { color: var(--ok); }
 .activity.failed { color: var(--error); font-weight: 600; }
-.control-point { align-self: center; color: var(--muted); max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.control-point.extra { color: var(--error); font-style: italic; }
 /* Decode line and the frame octets it describes, marked together. */
 #decode [data-spans] { cursor: default; }
 #decode .hl { background: var(--select); border-radius: 2px; }

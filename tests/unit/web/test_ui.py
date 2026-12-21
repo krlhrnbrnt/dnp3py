@@ -31,7 +31,7 @@ def test_every_element_the_script_looks_up_exists() -> None:
     index = (STATIC / "index.html").read_text(encoding="utf-8")
     script = (STATIC / "app.js").read_text(encoding="utf-8")
     wanted = set(re.findall(r"""\$\(["']([\w-]+)["']\)""", script))
-    assert {"log-list", "point-rows", "control-form", "scan-rows", "connect-form"} <= wanted
+    assert {"log-list", "point-rows", "writer", "scan-rows", "connect-form"} <= wanted
     present = set(re.findall(r'id="([\w-]+)"', index))
     assert wanted <= present, sorted(wanted - present)
 
@@ -72,7 +72,7 @@ def test_profile_controls_present() -> None:
 
 def test_octet_string_control_present() -> None:
     index = (STATIC / "index.html").read_text(encoding="utf-8")
-    assert 'name="kind" value="octet_string"' in index
+    assert 'id="octet-fields"' in index
     assert re.search(r'id="control-text"[^>]*maxlength="255"', index)
     assert re.search(r'id="control-text"[^>]*pattern="\[ -~\]\+"', index)
     assert 'id="control-mode"' in index
@@ -171,17 +171,6 @@ def test_select_before_operate_is_one_checkbox() -> None:
 def test_frame_downloads_sit_in_an_export_menu() -> None:
     export = menu(read("index.html"), "export-menu")
     assert 'id="download-text"' in export and 'id="download-pcap"' in export
-
-
-def test_inactive_control_fields_are_disabled() -> None:
-    # Browsers validate hidden fields but skip disabled ones: an invalid value left in a
-    # hidden field would otherwise block the send without showing why.
-    script = (STATIC / "app.js").read_text(encoding="utf-8")
-    body = script[script.index("function showControlFields") :]
-    body = body[: body.index("\n}\n")]
-    assert ".disabled = " in body
-    for group in ("crob-fields", "analog-fields", "octet-fields"):
-        assert f'"{group}"' in body
 
 
 def test_points_can_be_searched() -> None:
@@ -308,7 +297,7 @@ def test_frame_numbers_open_the_frames_tab() -> None:
 def test_control_form_and_log_sit_in_the_control_tab() -> None:
     index = read("index.html")
     panel = index[index.index('id="panel"') :]
-    for element_id in ("tab-control", "control-body", "control-form", "control-rows", "control-empty", "control-clear"):
+    for element_id in ("tab-control", "control-body", "writer", "control-rows", "control-empty", "control-clear"):
         assert f'id="{element_id}"' in panel, element_id
     assert 'class="control"' not in index and 'id="command-results"' not in index
     script = read("app.js")
@@ -317,11 +306,52 @@ def test_control_form_and_log_sit_in_the_control_tab() -> None:
     assert "msg.controls" in function_body(script, "handle")
 
 
-def test_output_rows_get_operate_buttons_that_do_not_pick_the_row() -> None:
+def test_output_rows_get_one_write_button_after_value() -> None:
+    index = read("index.html")
+    head = index[index.index('<table id="points-table"') :]
+    head = head[: head.index("</thead>")]
+    cells = re.findall(r"<th[^>]*>([^<]*)</th>", head)
+    assert cells[cells.index("Scaled") + 1] == "Write"
+    assert "Operate" not in cells and "Last control" not in cells
     script = read("app.js")
     row = function_body(script, "pointRow")
-    assert "quickOperations(" in row and "stopPropagation" in row and "openControlForm(" in row
-    assert "quickMode(" in function_body(script, "quickSend")
-    assert "rememberOperation(" in script and "recent-ops:" in script
-    css = read("style.css")
-    assert ".no-ops .op-col" in css
+    assert "openWriter(" in row and "stopPropagation" in row and "Write…" in row
+    assert "quickOperations(" not in row
+
+
+def test_one_writer_form_moves_between_hosts() -> None:
+    index = read("index.html")
+    assert index.count('id="writer"') == 1 and 'id="control-form"' not in index
+    assert 'name="kind"' not in index and 'id="control-index"' not in index
+    more = index[index.index('<details id="writer-more"') :]
+    more = more[: more.index("</details>")]
+    for field in ("control-code", "control-on-time", "control-variation", "control-sbo"):
+        assert f'id="{field}"' in more, field
+    script = read("app.js")
+    assert "placeWriter()" in function_body(script, "renderPoints")
+    assert "placeWriter()" in function_body(script, "redrawRow")
+    assert "quickOperations(" in function_body(script, "renderWriter")
+    assert "initialValue(" in function_body(script, "openWriter")
+
+
+def test_writer_fields_of_other_kinds_are_disabled() -> None:
+    # Browsers validate hidden fields but skip disabled ones: an invalid value left in a
+    # hidden field would otherwise block the send without showing why.
+    body = function_body(read("app.js"), "renderWriter")
+    assert ".disabled = " in body
+    for group in ("crob-fields", "analog-fields", "octet-fields"):
+        assert f'"{group}"' in body
+
+
+def test_writer_closes_on_escape_outside_click_and_lost_row() -> None:
+    script = read("app.js")
+    assert "closeWriter()" in function_body(script, "placeWriter")
+    keydown = script[script.index('$("points-scroll").addEventListener("keydown"') :]
+    keydown = keydown[: keydown.index("});")]
+    assert 'closest("#writer")' in keydown
+    assert script.count('event.key === "Escape"') >= 1 and "closeWriter()" in script
+
+
+def test_writer_shows_running_then_the_newest_result() -> None:
+    body = function_body(read("app.js"), "renderWriter")
+    assert "writerPending(" in body and "outcomeText(" in body and "frameRange(" in body

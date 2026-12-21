@@ -148,6 +148,7 @@ function request(message, label, { button = null, op = null } = {}) {
     button.setAttribute("aria-busy", "true");
     button.disabled = true;
   }
+  if (op && op.key === writerKey()) renderWriter();
   renderActivity();
   return true;
 }
@@ -164,7 +165,7 @@ function finishRequest(id, ok) {
     button.disabled = linkDown(button);
     flashOutcome(button, ok);
   }
-  if (op && state.tab === "binary_output") redrawRow(op.key);
+  if (op && op.key === writerKey()) renderWriter();
   renderActivity();
 }
 
@@ -345,7 +346,7 @@ function renderLinkSummary() {
     : `${c.transport.toUpperCase()} ${c.host}:${c.port} · master ${c.master_address} → outstation ${c.outstation_address}`;
 }
 
-const LINK_BUTTONS = "[data-read], [data-action], #range-form button, #control-form button, #point-rows .ops button";
+const LINK_BUTTONS = "[data-read], [data-action], #range-form button, #writer-quick button, #control-send, #point-rows .ops button";
 
 // Buttons that send to the outstation wait for the link, and for their own request to finish.
 function linkDown(button) {
@@ -435,7 +436,12 @@ function closeMenus(keep = null) {
 }
 
 document.addEventListener("click", (event) => closeMenus(event.target.closest("details.menu")));
-document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeMenus(); });
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    closeMenus();
+    closeWriter();
+  }
+});
 for (const item of document.querySelectorAll("details.menu .item")) item.addEventListener("click", () => closeMenus());
 
 // -- Reads and actions -------------------------------------------------------
@@ -700,27 +706,16 @@ function pointRow(k, flash) {
     pickable && "pick", flash && "flash", !row && "missing", extra && "extra", selected && "selected", stale && "stale",
   ].filter(Boolean);
   const named = stateName(row, point);
-  const kind = CONTROL_KINDS[type];
-  const offline = state.status.state !== "online";
-  // Operating from a row must not pick it: the selected point and the panel tab stay as they are.
-  const operate = (action) => (event) => {
+  // Opening the writer must not pick the row: the selected point and the panel tab stay as they are.
+  const toggleWriter = (event) => {
     event.stopPropagation();
-    action();
+    if (state.writer?.host === "row" && writerKey() === k) closeWriter();
+    else openWriter(type, index, "row");
   };
-  const openForm = operate(() => openControlForm(type, index));
-  const ops = kind === "crob"
-    ? [
-      ...quickOperations(point, recentOperations(index)).map((code) => {
-        const busy = opPending(k, code);
-        return h("button", {
-          type: "button", class: busy ? "busy" : null, "aria-busy": busy ? "true" : null,
-          disabled: offline || busy, onclick: operate(() => quickSend(index, code)),
-        }, OPERATION_LABELS[code]);
-      }),
-      h("button", { type: "button", disabled: offline, title: "Other operations",
-        "aria-label": "Other operations", onclick: openForm }, "…"),
-    ]
-    : kind ? h("button", { type: "button", disabled: offline, onclick: openForm }, "Set…") : "";
+  const ops = CONTROL_KINDS[type]
+    ? [h("button", { type: "button", class: "write", disabled: state.status.state !== "online", onclick: toggleWriter },
+      "Write…"), lastMark(k)]
+    : "";
   return h("tr", { class: classes.join(" "), "data-key": k,
     title: stale ? "Stale: the last integrity poll did not report this point" : null,
     onclick: () => pickable && pickPoint({ type, index, frame: row ? row.frame : null }) },
@@ -729,14 +724,13 @@ function pointRow(k, flash) {
       point ? point.name : extra ? "not in profile" : ""),
     valueCell(row, named ? h("span", { class: "state" }, ` ${named}`) : ""),
     h("td", { class: "r scaled" }, scaled(row, point)),
+    h("td", { class: "op-col ops" }, ops),
     h("td", { class: "profile-col" }, point ? point.units : ""),
     h("td", {}, row ? row.flags.map((flag, i) =>
       [i ? " " : "", h("span", { class: badFlag(flag) ? "bad-flag" : "" }, flag)]) : ""),
     h("td", { title: row ? row.timestamp_quality : null }, row && row.timestamp ? clock(row.timestamp) : ""),
     h("td", {}, row ? row.source : ""),
     h("td", {}, row && row.group ? `g${row.group}v${row.variation}` : ""),
-    lastControlCell(k),
-    h("td", { class: "op-col ops" }, ops),
   );
 }
 
@@ -748,11 +742,24 @@ function redrawRow(k, flash = false) {
   const row = pointRow(k, flash);
   old.replaceWith(row);
   if (focused !== null) [...row.querySelectorAll("button")].find((button) => button.textContent === focused)?.focus();
+  placeWriter();
 }
 
 function renderPoints() {
   const keys = tabKeys(state.tab);
-  $("point-rows").replaceChildren(...keys.map((k) => pointRow(k, false)));
+  const rows = keys.map((k) => pointRow(k, false));
+  const tbody = $("point-rows");
+  const box = tbody.querySelector("tr.writer-row");
+  const at = state.writer?.host === "row" ? keys.indexOf(writerKey()) : -1;
+  if (box && at >= 0) {
+    // Rows go in around the writer, which stays put: moving it would take focus from a field being typed in.
+    for (const child of [...tbody.children]) if (child !== box) child.remove();
+    box.before(...rows.slice(0, at + 1));
+    box.after(...rows.slice(at + 1));
+  } else {
+    tbody.replaceChildren(...rows);
+  }
+  placeWriter();
   $("points-table").classList.toggle("no-ops", !Object.hasOwn(CONTROL_KINDS, state.tab));
   const scaledTab = [...state.profile.values()].some((point) => point.type === state.tab && hasScaling(point));
   $("points-table").classList.toggle("no-scaled", !scaledTab);
@@ -776,6 +783,8 @@ function stepPoint(offset) {
 
 $("points-scroll").addEventListener("keydown", (event) => {
   if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  // Up and down in a writer field change its value, not the selected point.
+  if (event.target.closest("#writer")) return;
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   event.preventDefault();
   stepPoint(event.key === "ArrowDown" ? 1 : -1);
@@ -832,7 +841,7 @@ function renderProfile(profile) {
   $("profile-clear").hidden = !profile;
   $("profile-load").textContent = profile ? "Change profile" : "Load profile";
   renderPointFilter();
-  renderControlPoint();
+  renderWriter();
   renderTabs();
   renderPoints();
 }
@@ -1194,27 +1203,141 @@ new ResizeObserver(() => {
 function pickPoint(row) {
   openHistory(row.type, row.index);
   if (state.panelTab !== "control") showPanelTab("history");
-  if (Object.hasOwn(CONTROL_KINDS, row.type)) setControlTarget(row.type, row.index);
   if (row.frame !== null) selectEntry(row.frame, false);
 }
 
 // -- Controls ----------------------------------------------------------------
 
-function setControlTarget(type, index) {
-  $("control-form").querySelector(`input[name="kind"][value="${CONTROL_KINDS[type]}"]`).checked = true;
-  $("control-index").value = index;
-  showControlFields();
+// The writer: one form for the output being written, moved under that output's row. It is
+// moved rather than rebuilt so a table redraw keeps what is typed in it.
+function writerKey() {
+  return state.writer ? `${state.writer.type}:${state.writer.index}` : null;
 }
 
-const FIRST_FIELDS = { binary_output: "control-code", analog_output: "control-value", octet_string: "control-text" };
-
-// The row's "…" and "Set…": the form for that point, focused on the field the user changes first.
-function openControlForm(type, index) {
-  setPanelCollapsed(false);
-  showPanelTab("control");
-  setControlTarget(type, index);
-  $(FIRST_FIELDS[type]).focus();
+function writerPending(key) {
+  return [...state.pending.values()].some(({ op }) => op && op.key === key);
 }
+
+const FIRST_FIELDS = { analog_output: "control-value", octet_string: "control-text" };
+
+function openWriter(type, index, host) {
+  state.writer = { type, index, host };
+  if (type === "analog_output") $("control-value").value = initialValue(state.points.get(writerKey()));
+  $("writer-more").open = false;
+  $("writer").hidden = false;
+  renderWriter();
+  placeWriter();
+  if (!state.writer) return;
+  const first = FIRST_FIELDS[type] ? $(FIRST_FIELDS[type]) : $("writer-quick").querySelector("button");
+  (first ?? $("writer-close")).focus();
+}
+
+function closeWriter() {
+  if (!state.writer) return;
+  const { host } = state.writer;
+  const k = writerKey();
+  const hadFocus = $("writer").contains(document.activeElement);
+  state.writer = null;
+  $("writer").hidden = true;
+  $("control-body").append($("writer"));
+  $("point-rows").querySelector("tr.writer-row")?.remove();
+  if (hadFocus && host === "row") $("point-rows").querySelector(`tr[data-key="${CSS.escape(k)}"] button.write`)?.focus();
+}
+
+// Under its row; a row no longer shown (another tab, filtered out) closes the writer.
+function placeWriter() {
+  const box = $("point-rows").querySelector("tr.writer-row");
+  if (state.writer?.host !== "row") {
+    box?.remove();
+    return;
+  }
+  const row = $("point-rows").querySelector(`tr[data-key="${CSS.escape(writerKey())}"]`);
+  if (!row) {
+    closeWriter();
+    return;
+  }
+  const host = box ?? h("tr", { class: "writer-row" }, h("td", {}));
+  const cell = host.firstElementChild;
+  cell.colSpan = $("points-table").tHead.rows[0].cells.length;
+  if ($("writer").parentElement !== cell) cell.append($("writer"));
+  if (row.nextElementSibling !== host) row.after(host);
+}
+
+// The value or operation a control set, as a few words.
+function controlWhat(request) {
+  if (request.kind === "crob") return OPERATION_LABELS[request.code] ?? request.code;
+  return request.kind === "analog" ? `= ${request.value}` : `"${request.text}"`;
+}
+
+function frameRange(frames) {
+  if (!frames) return "";
+  return frames[0] === frames[1] ? frameLink(frames[0]) : [frameLink(frames[0]), "–", frameLink(frames[1])];
+}
+
+function renderWriter() {
+  if (!state.writer) return;
+  const { type, index } = state.writer;
+  const k = writerKey();
+  const kind = CONTROL_KINDS[type];
+  const point = state.profile.get(k);
+  $("writer-title").replaceChildren(`${KIND_LABELS[kind]} ${index}`,
+    point ? h("span", { title: point.description || null }, ` ${point.name}`)
+      : state.profileLoaded ? h("span", { class: "extra" }, " not in profile") : "");
+  // Disabled, not just hidden: browsers still validate hidden fields, so an invalid
+  // value left in another kind's field would block the send without showing why.
+  const groups = [
+    ["crob-fields", "crob"], ["analog-main", "analog"], ["analog-fields", "analog"], ["octet-fields", "octet_string"],
+  ];
+  for (const [id, groupKind] of groups) {
+    const group = $(id);
+    group.hidden = kind !== groupKind;
+    for (const field of group.querySelectorAll("input, select")) field.disabled = kind !== groupKind;
+  }
+  const offline = state.status.state !== "online";
+  const quick = $("writer-quick");
+  const focused = quick.contains(document.activeElement) ? document.activeElement.textContent : null;
+  quick.hidden = kind !== "crob";
+  quick.replaceChildren(...(kind === "crob" ? quickOperations(point, recentOperations(index)) : []).map((code) => {
+    const busy = opPending(k, code);
+    return h("button", {
+      type: "button", class: busy ? "busy" : null, "aria-busy": busy ? "true" : null,
+      disabled: offline || busy, onclick: () => quickSend(index, code),
+    }, OPERATION_LABELS[code]);
+  }));
+  if (focused !== null) [...quick.querySelectorAll("button")].find((button) => button.textContent === focused)?.focus();
+  $("writer-more").hidden = kind === "octet_string";
+  // A binary output's quick buttons send; Send sends the operation picked under More options.
+  const sendButton = $("control-send");
+  sendButton.hidden = kind === "crob" && !$("writer-more").open;
+  sendButton.textContent = kind === "octet_string" ? "Write" : "Send";
+  sendButton.disabled = linkDown(sendButton);
+  // An octet string is written, not selected or operated; a profile allowing one mode fixes it.
+  $("control-mode").hidden = kind === "octet_string" || (point?.control_modes ?? []).length === 1;
+  const result = state.lastControls[k];
+  const outcome = $("writer-outcome");
+  if (writerPending(k)) {
+    outcome.replaceChildren("Running…");
+  } else if (result) {
+    const failed = controlFailed(result);
+    outcome.replaceChildren(
+      h("span", { class: failed ? "failed" : "ok" }, `${failed ? "✗" : "✓"} ${controlWhat(result.request)} · ${outcomeText(result)}`),
+      ` at ${clock(result.time, false)}`, result.frames ? [", frames ", frameRange(result.frames)] : "");
+  } else {
+    outcome.replaceChildren();
+  }
+}
+
+$("writer-more").addEventListener("toggle", renderWriter);
+$("writer-close").addEventListener("click", closeWriter);
+
+// A click anywhere but the writer or a Write button closes a writer opened from a row. The path is
+// taken as dispatched, since a quick button clicked inside the writer is replaced before the click
+// reaches the document.
+document.addEventListener("click", (event) => {
+  if (state.writer?.host !== "row") return;
+  const inside = event.composedPath().some((el) => el.id === "writer" || el.classList?.contains("ops"));
+  if (!inside) closeWriter();
+});
 
 // Operations last sent to a binary output, most recent first. Kept in this browser per outstation
 // and point, so a point's quick buttons offer what was last used on it.
@@ -1235,17 +1358,17 @@ function recentOperations(index) {
 function noteOperation(index, code) {
   if (!state.settings) return;
   localStorage.setItem(recentKey(index), JSON.stringify(rememberOperation(recentOperations(index), code)));
-  if (state.tab === "binary_output") redrawRow(`binary_output:${index}`);
+  if (writerKey() === `binary_output:${index}`) renderWriter();
 }
 
-// A quick button takes its operation from the button and the pulse timing from the form.
+// A quick button takes its operation from the button and the pulse timing from More options.
 function quickSend(index, code) {
   const key = `binary_output:${index}`;
   const sent = request({
     type: "command",
     kind: "crob",
     index,
-    mode: quickMode(state.profile.get(`binary_output:${index}`), $("control-sbo").checked),
+    mode: quickMode(state.profile.get(key), $("control-sbo").checked),
     code,
     on_time: Number($("control-on-time").value),
     off_time: Number($("control-off-time").value),
@@ -1254,49 +1377,13 @@ function quickSend(index, code) {
   if (sent) noteOperation(index, code);
 }
 
-// The profile's name for the point the form will operate, so a typed index can be checked.
-function renderControlPoint() {
-  const kind = $("control-form").querySelector('input[name="kind"]:checked').value;
-  const type = Object.keys(CONTROL_KINDS).find((t) => CONTROL_KINDS[t] === kind);
-  const point = state.profile.get(`${type}:${$("control-index").value}`);
-  const note = $("control-point");
-  note.textContent = point ? point.name : state.profileLoaded ? "not in profile" : "";
-  note.title = point ? point.description || "" : "";
-  note.classList.toggle("extra", state.profileLoaded && !point);
-}
-
-$("control-index").addEventListener("input", renderControlPoint);
-
-function showControlFields() {
-  renderControlPoint();
-  const kind = $("control-form").querySelector('input[name="kind"]:checked').value;
-  // Disabled, not just hidden: browsers still validate hidden fields, so an invalid
-  // value left in another kind's field would block the send without showing why.
-  for (const [id, fieldKind] of [["crob-fields", "crob"], ["analog-fields", "analog"], ["octet-fields", "octet_string"]]) {
-    const group = $(id);
-    group.hidden = kind !== fieldKind;
-    for (const field of group.querySelectorAll("input, select")) field.disabled = kind !== fieldKind;
-  }
-  // An octet string is written, not selected or operated.
-  $("control-mode").hidden = kind === "octet_string";
-  $("control-send").textContent = kind === "octet_string" ? "Write" : "Send control";
-}
-
-for (const radio of $("control-form").querySelectorAll('input[name="kind"]')) {
-  radio.addEventListener("change", showControlFields);
-}
-showControlFields();
-
-$("control-form").addEventListener("submit", (event) => {
+$("writer").addEventListener("submit", (event) => {
   event.preventDefault();
-  const form = $("control-form");
-  const kind = form.querySelector('input[name="kind"]:checked').value;
-  const message = {
-    type: "command",
-    kind,
-    index: Number($("control-index").value),
-    mode: $("control-sbo").checked ? "sbo" : "direct",
-  };
+  if (!state.writer) return;
+  const { type, index } = state.writer;
+  const key = writerKey();
+  const kind = CONTROL_KINDS[type];
+  const message = { type: "command", kind, index, mode: quickMode(state.profile.get(key), $("control-sbo").checked) };
   if (kind === "crob") {
     Object.assign(message, {
       code: $("control-code").value,
@@ -1309,9 +1396,10 @@ $("control-form").addEventListener("submit", (event) => {
   } else {
     Object.assign(message, { value: Number($("control-value").value), variation: Number($("control-variation").value) });
   }
-  const what = { crob: OPERATION_LABELS[message.code], analog: "set", octet_string: "write" }[kind];
-  const sent = request(message, `${KIND_LABELS[kind]} ${message.index} ${what}`, { button: $("control-send") });
-  if (sent && kind === "crob") noteOperation(message.index, message.code);
+  const code = { crob: message.code, analog: "set", octet_string: "write" }[kind];
+  const what = kind === "crob" ? OPERATION_LABELS[code] : code;
+  const sent = request(message, `${KIND_LABELS[kind]} ${index} ${what}`, { button: $("control-send"), op: { key, code } });
+  if (sent && kind === "crob") noteOperation(index, message.code);
 });
 
 // -- Control log -------------------------------------------------------------
@@ -1339,7 +1427,7 @@ function frameLink(number) {
 
 // A control sent to another outstation names it, since this page's profile does not describe it.
 function controlRow(result, here) {
-  const { request, frames } = result;
+  const { request } = result;
   const own = result.outstation === here;
   const point = own ? state.profile.get(controlKey(request)) : undefined;
   const name = point ? ` ${point.name}` : "";
@@ -1350,24 +1438,20 @@ function controlRow(result, here) {
     h("td", {}, commandText(request)),
     h("td", {}, modeText(request)),
     h("td", { class: "outcome" }, result.error ?? result.points.map((p) => `${p.index}: ${pointStatus(p)}`).join(", ")),
-    h("td", {}, !frames ? "" : frames[0] === frames[1] ? frameLink(frames[0])
-      : [frameLink(frames[0]), "–", frameLink(frames[1])]),
+    h("td", {}, frameRange(result.frames)),
   );
 }
 
-// The newest control sent to this point at the configured outstation and how it went.
-function lastControlCell(k) {
+// The newest control sent to this point at the configured outstation: ✓ or ✗, details on hover.
+function lastMark(k) {
   const result = state.lastControls[k];
-  if (!result) return h("td", { class: "op-col last-control" });
+  if (!result) return "";
   const { request } = result;
-  const what = request.kind === "crob" ? OPERATION_LABELS[request.code] ?? request.code
-    : request.kind === "analog" ? `= ${request.value}` : `"${request.text}"`;
-  const status = result.points.find((p) => p.index === request.index);
-  const outcome = result.error ?? (status ? pointStatus(status) : "");
-  return h("td", {
-    class: `op-col last-control${controlFailed(result) ? " failed" : ""}`,
-    title: `${clock(result.time, false)} ${commandText(request)} (${modeText(request)}): ${outcome}`,
-  }, `${what} · ${outcome}`);
+  const failed = controlFailed(result);
+  return h("span", {
+    class: `mark${failed ? " failed" : ""}`,
+    title: `${clock(result.time, false)} ${commandText(request)} (${modeText(request)}): ${outcomeText(result)}`,
+  }, failed ? "✗" : "✓");
 }
 
 function renderControls() {
@@ -1376,9 +1460,11 @@ function renderControls() {
   $("control-rows").replaceChildren(...state.controls.slice().reverse().map((result) => controlRow(result, here)));
   $("control-empty").hidden = state.controls.length > 0;
   $("control-clear").disabled = state.controls.length === 0;
-  for (const cell of $("point-rows").querySelectorAll("td.last-control")) {
-    cell.replaceWith(lastControlCell(cell.parentElement.dataset.key));
+  for (const cell of $("point-rows").querySelectorAll("td.ops")) {
+    cell.querySelector(".mark")?.remove();
+    cell.append(lastMark(cell.parentElement.dataset.key));
   }
+  renderWriter();
 }
 
 $("control-clear").addEventListener("click", () => send({ type: "control_log_clear" }));
