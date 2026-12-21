@@ -111,8 +111,7 @@ reports. A row flashes when its value or flags change. Clicking a row selects
 the frame that last carried it and opens the point's history in the History tab
 of the bottom panel (see below). With the table focused, the up and down arrow
 keys move to the previous or next row and act as a click on it.
-Clicking a binary or analog output or an octet string also fills in the
-control form's output type and index. An octet string made only of printable ASCII
+An octet string made only of printable ASCII
 shows as quoted text, such as `"MyStation"`; any other shows as hex. A value
 sent as a 32-bit float is shown with the digits that float holds, so 12.3 reads
 12.3 rather than 12.300000190734863; hover it to see the value as received.
@@ -146,10 +145,9 @@ after a reload.
 
 Picking a point opens its history and switches to the History tab. If the
 Control tab is showing, it stays there and only the history changes, so you can
-pick several points in a row and operate each. If the panel is collapsed,
+pick several points in a row and watch the log. If the panel is collapsed,
 picking a point leaves it collapsed, so stepping through points with the arrow
-keys does not keep opening it. Clicking a tab, a frame number or a row's "..."
-or "Set..." button expands it. The History tab shows only while a point is
+keys does not keep opening it. Clicking a tab or a frame number expands it. The History tab shows only while a point is
 picked and is named after it, such as `History · Binary out 0 Breaker 52A`. Its × closes
 the history and returns to Frames, and so does Delete while the tab has focus.
 Frames keep arriving while another tab is showing; returning to Frames shows
@@ -160,6 +158,7 @@ the master received it, value, flags, the event time the outstation stamped on
 it, whether it came from a static read, an event read or an unsolicited
 response, the object it arrived in, and the frame number. Clicking a report
 selects its frame in the Frames tab. "CSV" downloads the history, with times in UTC.
+The tab's tools count the reports held, such as "12 reports of this point".
 The server keeps the latest 1000 reports of each point; Connect starts the
 history afresh, an automatic reconnect keeps it.
 
@@ -196,8 +195,8 @@ loaded, each tab shows reported/expected profile points, such as `12/40`, and
 breakdown. Analog points with a
 scale factor or offset get a Scaled column (raw × scaleFactor + scaleOffset)
 next to the raw value, and binary points with state names show the name next
-to the value. Clicking a profile output fills in the control form even before
-the outstation has reported it, and its row has operate buttons. "Clear profile" removes the profile.
+to the value. A profile output has a Write… button even before
+the outstation has reported it. "Clear profile" removes the profile.
 
 Only the data points list is read. Each element inside a list's `dataPoints` is
 a point (`dataPoint` in older schema versions, `binaryInput`, `analogInput` and
@@ -216,14 +215,26 @@ table shows what the outstation stored. Controls can be sent from a point's row
 or from the Control tab, and both are listed in the Control tab's log. The
 buttons are disabled while the link is not online.
 
-*From the row.* The Binary outputs, Analog outputs and Octet strings tabs end
-with a "Last control" column, the newest result for that point sent to the
-outstation you are connected to, and an "Operate" column. A binary output row
-has a button per operation, which sends at once, and "..." for the rest. An
-analog output or octet string row has "Set...". "..." and "Set..." open the
-Control tab with the form filled in for that point and the first field to
-change focused. Pressing a row's button does not pick the row: the selected
-point and the tab showing stay as they are.
+*From the row.* The Binary outputs, Analog outputs and Octet strings tabs have
+a "Write" column right after the value. Its "Write…" button opens a box under
+the row with only that point's fields, already filled in, and its name from the
+profile (or "not in profile"). Pressing "Write…" does not pick the row: the
+selected point and the tab showing stay as they are. Next to the button, ✓ or ✗
+shows how the newest control sent to that point at the outstation you are
+connected to went; hover it for the command, mode and result.
+
+- A binary output gets a button per operation, which sends at once. "More
+  options" holds every operation, the on time, off time and count, and "Select
+  before operate"; its "Send" sends the operation picked there.
+- An analog output gets a value box, filled in with the point's current value,
+  and "Send". "More options" holds the variation it is sent as and "Select
+  before operate".
+- An octet string gets a text box and "Write".
+
+Enter sends what the box shows. Below the fields the box shows "Running…" while
+a control runs, then ✓ or ✗, the result and links to its frames. The box stays
+open, so you can send again. Escape or its × closes it; a box under a row also
+closes on a click outside it, on switching tab or when the row is filtered away. Only one box is open at a time.
 
 Which operations a binary output offers:
 
@@ -237,16 +248,14 @@ Which operations a binary output offers:
   browser per outstation (host, port and address) and point, so it survives a
   reload.
 
-A row button sends on time, off time and count from the Control tab form. The
-mode comes from the profile when it allows only one of select-before-operate
-and direct operate for the point; otherwise it follows the form's "Select
-before operate" box. A point the profile does not describe is controlled the
-same way, with the latest operations and the form's mode.
+An operation button sends the on time, off time and count under "More options".
+The mode comes from the profile when it allows only one of select-before-operate
+and direct operate for the point, and "Select before operate" is then hidden;
+otherwise it follows that box. A point the profile does not describe
+is controlled the same way, with the latest operations and that box's mode.
 
-*Control tab.* The form on one line takes the output type, index, the fields
-for that type and the mode, and works for any index, reported or not. Next to
-the index it shows the profile's name for that output, or "not in profile" when
-a profile is loaded and does not list it. Below it
+*Control tab.* "Write to another point" takes an output type and any index,
+reported or not, and opens the same box at the top of the tab. Below it
 is the log of every control sent, newest first: time, point, command, mode,
 result and the frames involved. The result is the outstation's status code for
 each point, or the error when nothing was sent or answered; failures are shown
@@ -258,7 +267,7 @@ The server keeps the latest 200 controls, for every outstation, until it
 restarts, so the log survives a page reload and is the same in every open
 browser. Entries for another outstation than the one configured show
 "@ host:port/address" after the point. "Clear" in the panel header empties the
-log for everyone and empties the "Last control" cells.
+log for everyone and removes the ✓ and ✗ marks.
 
 **Frame log.** The Frames tab shows every frame sent and received, plus link
 events, with time, gap, direction, length and a one-line summary. The gap is
