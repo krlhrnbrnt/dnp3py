@@ -17,7 +17,8 @@ from aiohttp.test_utils import TestClient, TestServer
 from dnp3.core.enums import FunctionCode
 from dnp3.transport_io.channel import Channel, ChannelError
 from dnp3.transport_io.simulator import create_channel_pair
-from dnp3.web.server import STATE, control_from_message, create_app
+from dnp3.web.server import STATE, WebState, control_from_message, create_app
+from dnp3.web.session import CommandResultRow, ControlRequest
 from dnp3.web.settings import ConnectionSettings
 from tests.unit.master.test_tcp_runner import (
     MASTER_ADDR,
@@ -200,6 +201,39 @@ async def test_command_result_pushed(client: TestClient, peers: Peers) -> None:
     assert seen["command_result"]["result"]["error"]
     assert seen["command_result"]["result"]["request"]["index"] == 1
     assert seen["error"]["request_type"] == "command"
+
+
+async def test_command_results_kept_for_new_tabs(client: TestClient, peers: Peers) -> None:
+    ws = await connected(client)
+    await ws.send_json({"type": "command", "kind": "crob", "index": 1, "mode": "direct", "code": "latch_on"})
+    result = (await receive(ws, "command_result"))["result"]
+    assert {"outstation", "frames"} <= set(result)
+    other = await client.ws_connect("/ws")
+    assert (await receive(other, "snapshot"))["controls"] == [result]
+
+
+def test_control_log_keeps_the_last_200(tmp_path: Path) -> None:
+    state = WebState(tmp_path, 100, lambda settings: None)  # type: ignore[arg-type,return-value]
+    for index in range(201):
+        request = ControlRequest(kind="crob", index=index, mode="direct")
+        state.on_command(CommandResultRow(time=float(index), request=request, points=(), frames=(index, index)))
+    controls = state.snapshot()["controls"]
+    assert len(controls) == 200
+    assert controls[0]["request"]["index"] == 1 and controls[-1]["request"]["index"] == 200
+    assert controls[0]["frames"] == [1, 1]
+
+
+async def test_control_log_clear(client: TestClient, peers: Peers) -> None:
+    ws = await connected(client)
+    other = await client.ws_connect("/ws")
+    await receive(other, "snapshot")
+    await ws.send_json({"type": "command", "kind": "crob", "index": 1, "mode": "direct", "code": "latch_on"})
+    await receive(ws, "command_result")
+    await ws.send_json({"type": "control_log_clear"})
+    await receive(ws, "control_log_cleared")
+    await receive(other, "control_log_cleared")
+    fresh = await client.ws_connect("/ws")
+    assert (await receive(fresh, "snapshot"))["controls"] == []
 
 
 async def test_restart_result_is_broadcast_as_a_notice(client: TestClient, peers: Peers) -> None:

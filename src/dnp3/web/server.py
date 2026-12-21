@@ -16,6 +16,7 @@ import json
 import logging
 import math
 import time
+from collections import deque
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict, replace
 from importlib.resources import files
@@ -66,6 +67,8 @@ logger = logging.getLogger(__name__)
 
 _FLUSH_INTERVAL = 0.1
 _SNAPSHOT_LOG = 500
+# Control results kept for tabs that open later.
+_MAX_CONTROLS = 200
 _MAX_PAGE = 1000
 _MAX_INDEX = 65535
 _MAX_COUNT = 255
@@ -199,6 +202,8 @@ def _command(row: CommandResultRow) -> dict[str, Any]:
         "request": request,
         "points": [{"index": i, "state": s, "status": c} for i, s, c in row.points],
         "error": row.error,
+        "outstation": row.outstation,
+        "frames": list(row.frames) if row.frames is not None else None,
     }
 
 
@@ -218,12 +223,13 @@ class WebState:
         self._tasks: set[asyncio.Task[None]] = set()
         self._flusher: asyncio.Task[None] | None = None
         self._stats_sent: CommStats | None = None
+        self._controls: deque[dict[str, Any]] = deque(maxlen=_MAX_CONTROLS)
         self.session = Session(
             log=self.log,
             on_status=lambda status: self.broadcast({"type": "status", "status": _status(status)}),
             on_points=self._queue_points,
             on_scans=self._queue_scans,
-            on_command=lambda row: self.broadcast({"type": "command_result", "result": _command(row)}),
+            on_command=self.on_command,
             channel_factory=channel_factory,
         )
         self.session.on_points_cleared = self._clear_points
@@ -265,6 +271,11 @@ class WebState:
         task = asyncio.create_task(run())
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+
+    def on_command(self, row: CommandResultRow) -> None:
+        result = _command(row)
+        self._controls.append(result)
+        self.broadcast({"type": "command_result", "result": result})
 
     def _clear_points(self) -> None:
         self._points.clear()
@@ -323,6 +334,7 @@ class WebState:
             "scans": self.scans_message()["scans"],
             "points": [_row(row) for row in self.session.points.rows()],
             "log": [_entry(entry) for entry in self.log.entries(limit=_SNAPSHOT_LOG)],
+            "controls": list(self._controls),
             "profile": self._profile_dict(),
             "stats": asdict(self.session.stats.snapshot()),
             "warning": "; ".join(w for w in (self.warning, self.profile_warning) if w is not None) or None,
@@ -411,6 +423,7 @@ class WebState:
             "log_page": self._on_log_page,
             "frame": self._on_frame,
             "log_clear": self._on_log_clear,
+            "control_log_clear": self._on_control_log_clear,
             "profile_load": self._on_profile_load,
             "profile_clear": lambda ws, msg: self.set_profile(ws, None),
             "history": self._on_history,
@@ -495,6 +508,10 @@ class WebState:
     def _on_stats_reset(self, ws: web.WebSocketResponse, msg: dict[str, Any]) -> None:
         self.session.stats.reset()
         self._send_stats()
+
+    def _on_control_log_clear(self, ws: web.WebSocketResponse, msg: dict[str, Any]) -> None:
+        self._controls.clear()
+        self.broadcast({"type": "control_log_cleared"})
 
     def _on_log_clear(self, ws: web.WebSocketResponse, msg: dict[str, Any]) -> None:
         self.log.clear()
