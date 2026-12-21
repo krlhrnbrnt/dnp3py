@@ -101,11 +101,11 @@ are skipped. Changes apply at once and are saved with the connection settings.
 
 **Points.** One tab per point type, filled from whatever the outstation
 reports. A row flashes when its value or flags change. Clicking a row selects
-the frame that last carried it and opens the point's history under the table.
-With the table focused, the up and down arrow keys move to the previous or
-next row and act as a click on it.
+the frame that last carried it and opens the point's history in the History tab
+of the bottom panel (see below). With the table focused, the up and down arrow
+keys move to the previous or next row and act as a click on it.
 Clicking a binary or analog output or an octet string also fills in the
-control form. An octet string made only of printable ASCII
+control form's output type and index. An octet string made only of printable ASCII
 shows as quoted text, such as `"MyStation"`; any other shows as hex.
 A point the latest integrity poll did not report is shown stale, in
 muted italics, until it is reported again: its value is the last one known.
@@ -115,18 +115,36 @@ The search box narrows the tab to points whose index, profile name or
 description contains the text, ignoring case; while it holds text, each tab
 counts only its matching points.
 
+**Bottom panel.** Under the points sits one panel with three tabs: Frames, History
+and Control. The tab buttons are on the left of its header, followed by the
+tools of the tab showing; the arrow at the far right collapses the panel to its
+header row and expands it again. Drag the bar between the points and the panel
+to resize it, or focus the bar and press the up and down arrow keys. The panel
+starts at 40% of the window height, and the points take the rest. The panel
+keeps one height for all three tabs. The page remembers the tab, whether the
+panel is collapsed and the history view (table or trend), so they are the same
+after a reload.
+
+Picking a point opens its history and switches to the History tab. If the
+Control tab is showing, it stays there and only the history changes, so you can
+pick several points in a row and operate each. If the panel is collapsed,
+picking a point leaves it collapsed, so stepping through points with the arrow
+keys does not keep opening it. Clicking a tab, a frame number or a row's "..."
+or "Set..." button expands it. The History tab shows only while a point is
+picked and is named after it, such as `History · BO 0 Breaker 52A`. Its × closes
+the history and returns to Frames, and so does Delete while the tab has focus.
+Frames keep arriving while another tab is showing; returning to Frames shows
+the newest, unless the log is paused.
+
 **Point history.** Every report of the selected point, newest first: when
 the master received it, value, flags, the event time the outstation stamped on
 it, whether it came from a static read, an event read or an unsolicited
 response, the object it arrived in, and the frame number. Clicking a report
-selects its frame in the log. "CSV" downloads the history, with times in UTC.
+selects its frame in the Frames tab. "CSV" downloads the history, with times in UTC.
 The server keeps the latest 1000 reports of each point; Connect starts the
-history afresh, an automatic reconnect keeps it. The history sits in its own band above the frame
-log. Drag the bar above the history to resize it, and the bar above the frame
-log to resize the log; either takes its space from the points, so the other
-keeps its height.
+history afresh, an automatic reconnect keeps it.
 
-**Trend.** For analog and counter points, "Trend" in the history header plots
+**Trend.** For analog and counter points, "Trend" in the History tab's tools plots
 the same reports over time. The value steps from report to report, since it
 holds until the next one. Events (including unsolicited ones) are filled dots,
 static reads hollow dots. A report sits at the event time the outstation
@@ -146,7 +164,7 @@ stamped on it, or at the time the master received it when it has none.
   gives its minimum, median and maximum. A negative value means the
   outstation's clock runs ahead of the master's.
 
-Hover a report for its details; click it to select its frame in the log.
+Hover a report for its details; click it to select its frame in the Frames tab.
 
 **Point profile.** "Load profile" in the Profile menu reads the outstation's
 DNP3 Device Profile (the DNP3 XML schema file) and makes its point list the
@@ -160,7 +178,7 @@ breakdown. Analog points with a
 scale factor or offset get a Scaled column (raw × scaleFactor + scaleOffset)
 next to the raw value, and binary points with state names show the name next
 to the value. Clicking a profile output fills in the control form even before
-the outstation has reported it. "Clear profile" removes the profile.
+the outstation has reported it, and its row has operate buttons. "Clear profile" removes the profile.
 
 Only the data points list is read. Each element inside a list's `dataPoints` is
 a point (`dataPoint` in older schema versions, `binaryInput`, `analogInput` and
@@ -172,13 +190,54 @@ is refused, and the current profile stays.
 
 **Controls.** CROB operations (latch on and off, pulse on and off, trip,
 close) on binary outputs, or a value on an analog output in one of the four
-group 41 variations. Select-before-operate or direct operate. The result for
-each point is listed with the outstation's status code. An octet string (group
-110) is set with a WRITE of printable ASCII text, 1 to 255 characters; the
-WRITE response carries no value, so the point is then read back and the table
-shows what the outstation stored.
+group 41 variations. Select-before-operate or direct operate. An octet string
+(group 110) is set with a WRITE of printable ASCII text, 1 to 255 characters;
+the WRITE response carries no value, so the point is then read back and the
+table shows what the outstation stored. Controls can be sent from a point's row
+or from the Control tab, and both are listed in the Control tab's log. The
+buttons are disabled while the link is not online.
 
-**Frame log.** Every frame sent and received, plus link events, with time,
+*From the row.* The Binary outputs, Analog outputs and Octet strings tabs end
+with a "Last control" column, the newest result for that point sent to the
+outstation you are connected to, and an "Operate" column. A binary output row
+has a button per operation, which sends at once, and "..." for the rest. An
+analog output or octet string row has "Set...". "..." and "Set..." open the
+Control tab with the form filled in for that point and the first field to
+change focused. Pressing a row's button does not pick the row: the selected
+point and the tab showing stay as they are.
+
+Which operations a binary output offers:
+
+- If the loaded profile lists the point's `supportedControlOperations`, one
+  button per supported operation, in the order latch on, latch off, pulse on,
+  pulse off, close, trip.
+- Otherwise two buttons: the last two different operations sent to that point,
+  most recent first, filled up from latch on and latch off. An operation is
+  remembered only once it has been sent. This is kept in the browser per
+  outstation (host, port and address) and point, so it survives a reload.
+
+A row button sends on time, off time and count from the Control tab form. The
+mode comes from the profile when it allows only one of select-before-operate
+and direct operate for the point; otherwise it follows the form's "Select
+before operate" box. A point the profile does not describe is controlled the
+same way, with the latest operations and the form's mode.
+
+*Control tab.* The form on one line takes the output type, index, the fields
+for that type and the mode, and works for any index, reported or not. Below it
+is the log of every control sent, newest first: time, point, command, mode,
+result and the frames involved. The result is the outstation's status code for
+each point, or the error when nothing was sent or answered; failures are shown
+in red. Frame numbers in the log open that frame in the Frames tab. For an
+octet string the frames end at the WRITE response, not the read-back. Frames
+logged while a control ran can include another request's, such as a scan.
+
+The server keeps the latest 200 controls, for every outstation, until it
+restarts, so the log survives a page reload and is the same in every open
+browser. Entries for another outstation than the one configured show
+"@ host:port/address" after the point. "Clear" in the panel header empties the
+log for everyone and empties the "Last control" cells.
+
+**Frame log.** The Frames tab. Every frame sent and received, plus link events, with time,
 direction, length and a one-line summary. Received frames are ochre and sent
 frames cobalt. Select a frame to see its link, transport and application layers
 and its bytes. A fragment spread over several frames is decoded on the frame
