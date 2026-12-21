@@ -85,6 +85,11 @@ const state = {
   trend: null,
   loadingOlder: false,
   noOlder: false,
+  // Requests sent and not yet done, by id: { label, button, op }. `op` names a row's quick button.
+  pending: new Map(),
+  nextRequest: 1,
+  // The last request that finished, shown in the bar until the next one starts: { label, ok }.
+  lastDone: null,
 };
 
 // -- DOM helpers -------------------------------------------------------------
@@ -128,6 +133,63 @@ function send(message) {
   return false;
 }
 
+// Send a request the server reports done, and show it as running until then: on its button when
+// one stays in view, on a row's quick button by `op`, and in the bar's activity note.
+function request(message, label, { button = null, op = null } = {}) {
+  const id = `r${state.nextRequest++}`;
+  if (!send({ ...message, id })) return false;
+  state.pending.set(id, { label, button, op });
+  if (button) {
+    button.classList.remove("done-ok", "done-failed");
+    button.classList.add("busy");
+    button.setAttribute("aria-busy", "true");
+    button.disabled = true;
+  }
+  renderActivity();
+  return true;
+}
+
+function finishRequest(id, ok) {
+  const pending = state.pending.get(id);
+  if (!pending) return;
+  state.pending.delete(id);
+  state.lastDone = { label: pending.label, ok };
+  const { button, op } = pending;
+  if (button) {
+    button.classList.remove("busy");
+    button.removeAttribute("aria-busy");
+    button.disabled = linkDown(button);
+    flashOutcome(button, ok);
+  }
+  if (op && state.tab === "binary_output") redrawRow(op.key);
+  renderActivity();
+}
+
+function flashOutcome(button, ok) {
+  const cls = ok ? "done-ok" : "done-failed";
+  button.classList.add(cls);
+  setTimeout(() => button.classList.remove(cls), 1500);
+}
+
+function opPending(key, code) {
+  return [...state.pending.values()].some(({ op }) => op && op.key === key && op.code === code);
+}
+
+function renderActivity() {
+  const running = [...state.pending.values()];
+  const note = $("activity");
+  if (running.length) {
+    const more = running.length > 1 ? ` +${running.length - 1}` : "";
+    note.className = "activity running";
+    note.textContent = `${running[0].label}…${more}`;
+  } else if (state.lastDone) {
+    note.className = `activity ${state.lastDone.ok ? "ok" : "failed"}`;
+    note.textContent = `${state.lastDone.ok ? "✓" : "✗"} ${state.lastDone.label}`;
+  } else {
+    note.textContent = "";
+  }
+}
+
 function openSocket() {
   const scheme = location.protocol === "https:" ? "wss" : "ws";
   const ws = new WebSocket(`${scheme}://${location.host}/ws`);
@@ -135,6 +197,8 @@ function openSocket() {
   ws.addEventListener("message", (event) => handle(JSON.parse(event.data)));
   ws.addEventListener("close", () => {
     state.pendingConnect = null;
+    // A request whose answer was lost with the socket will never report done.
+    for (const id of [...state.pending.keys()]) finishRequest(id, false);
     renderStatus({ state: "offline", error: "page disconnected from the server", iin: [] });
     setTimeout(openSocket, 2000);
   });
@@ -201,6 +265,9 @@ function handle(msg) {
         state.history.rows = msg.rows;
         renderHistory();
       }
+      break;
+    case "done":
+      finishRequest(msg.id, msg.ok);
       break;
     case "command_result":
       state.controls.push(msg.result);
@@ -275,6 +342,13 @@ function renderLinkSummary() {
     : `${c.transport.toUpperCase()} ${c.host}:${c.port} · master ${c.master_address} → outstation ${c.outstation_address}`;
 }
 
+const LINK_BUTTONS = "[data-read], [data-action], #range-form button, #control-form button, #point-rows .ops button";
+
+// Buttons that send to the outstation wait for the link, and for their own request to finish.
+function linkDown(button) {
+  return state.status.state !== "online" || button.classList.contains("busy");
+}
+
 function renderStatus(status) {
   const wasOffline = state.status.state === "offline";
   state.status = status;
@@ -297,11 +371,8 @@ function renderStatus(status) {
   $("disconnect-button").hidden = offline && !retrying;
   $("disconnect-button").textContent = retrying ? "Stop retrying" : "Disconnect";
   renderLinkSummary();
+  for (const button of document.querySelectorAll(LINK_BUTTONS)) button.disabled = linkDown(button);
   const online = status.state === "online";
-  const linkButtons = "[data-read], [data-action], #range-form button, #control-form button, #point-rows .ops button";
-  for (const button of document.querySelectorAll(linkButtons)) {
-    button.disabled = !online;
-  }
   $("iin").replaceChildren(...status.iin.map((name) => h("span", { class: BAD_IIN.has(name) ? "bad" : "" }, name)));
   $("iin-label").hidden = status.iin.length === 0;
   $("restart-hint").hidden = !status.iin.includes("DEVICE_RESTART");
@@ -366,11 +437,15 @@ for (const item of document.querySelectorAll("details.menu .item")) item.addEven
 
 // -- Reads and actions -------------------------------------------------------
 
+// A menu item closes with its menu, so only the bar's activity note shows its progress.
+const inMenu = (button) => button.closest("details.menu") !== null;
+
 for (const button of document.querySelectorAll("[data-read]")) {
   button.addEventListener("click", () => {
     const which = button.dataset.read;
-    if (which === "integrity") send({ type: "read", kind: "integrity" });
-    else send({ type: "read", kind: "class", [`class_${which.slice(-1)}`]: true });
+    const message = which === "integrity" ? { type: "read", kind: "integrity" }
+      : { type: "read", kind: "class", [`class_${which.slice(-1)}`]: true };
+    request(message, button.textContent.trim(), { button: inMenu(button) ? null : button });
   });
 }
 
@@ -378,20 +453,21 @@ for (const button of document.querySelectorAll("[data-action]")) {
   button.addEventListener("click", () => {
     // Restarts interrupt the outstation, so they ask first.
     if (button.dataset.confirm && !confirm(button.dataset.confirm)) return;
-    send({ type: "action", name: button.dataset.action });
+    request({ type: "action", name: button.dataset.action }, button.firstChild.textContent.trim());
   });
 }
 
 $("range-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  send({
+  const range = `g${$("range-group").value}v${$("range-variation").value} ${$("range-start").value}–${$("range-stop").value}`;
+  request({
     type: "read",
     kind: "range",
     group: Number($("range-group").value),
     variation: Number($("range-variation").value),
     start: Number($("range-start").value),
     stop: Number($("range-stop").value),
-  });
+  }, `Read ${range}`);
 });
 
 // -- Communication statistics ------------------------------------------------
@@ -631,9 +707,13 @@ function pointRow(k, flash) {
   const openForm = operate(() => openControlForm(type, index));
   const ops = kind === "crob"
     ? [
-      ...quickOperations(point, recentOperations(index)).map((code) => h("button", {
-        type: "button", disabled: offline, onclick: operate(() => quickSend(index, code)),
-      }, OPERATION_LABELS[code])),
+      ...quickOperations(point, recentOperations(index)).map((code) => {
+        const busy = opPending(k, code);
+        return h("button", {
+          type: "button", class: busy ? "busy" : null, "aria-busy": busy ? "true" : null,
+          disabled: offline || busy, onclick: operate(() => quickSend(index, code)),
+        }, OPERATION_LABELS[code]);
+      }),
       h("button", { type: "button", disabled: offline, title: "Other operations",
         "aria-label": "Other operations", onclick: openForm }, "…"),
     ]
@@ -1156,7 +1236,8 @@ function noteOperation(index, code) {
 
 // A quick button takes its operation from the button and the pulse timing from the form.
 function quickSend(index, code) {
-  const sent = send({
+  const key = `binary_output:${index}`;
+  const sent = request({
     type: "command",
     kind: "crob",
     index,
@@ -1165,7 +1246,7 @@ function quickSend(index, code) {
     on_time: Number($("control-on-time").value),
     off_time: Number($("control-off-time").value),
     count: Number($("control-count").value),
-  });
+  }, `BO ${index} ${OPERATION_LABELS[code]}`, { op: { key, code } });
   if (sent) noteOperation(index, code);
 }
 
@@ -1210,7 +1291,9 @@ $("control-form").addEventListener("submit", (event) => {
   } else {
     Object.assign(message, { value: Number($("control-value").value), variation: Number($("control-variation").value) });
   }
-  if (send(message) && kind === "crob") noteOperation(message.index, message.code);
+  const what = { crob: OPERATION_LABELS[message.code], analog: "set", octet_string: "write" }[kind];
+  const sent = request(message, `${KIND_LABELS[kind]} ${message.index} ${what}`, { button: $("control-send") });
+  if (sent && kind === "crob") noteOperation(message.index, message.code);
 });
 
 // -- Control log -------------------------------------------------------------
