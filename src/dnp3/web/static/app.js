@@ -58,8 +58,10 @@ const state = {
   dir: "all",
   filter: "",
   search: "",
-  // Point whose history panel is open: { key, type, index, rows }, rows oldest first.
+  // Point whose history is open: { key, type, index, rows }, rows oldest first.
   history: null,
+  // Tab shown in the panel under the points: "frames", "history" or "control".
+  panelTab: localStorage.getItem("panel-tab") || "frames",
   // "table" or "trend"; numeric points only offer the trend.
   historyView: localStorage.getItem("history-view") === "trend" ? "trend" : "table",
   // Deadband typed in for a point, by point key; the master cannot read it from the outstation.
@@ -695,12 +697,23 @@ function openHistory(type, index) {
 function closeHistory() {
   state.history = null;
   state.trend = null;
-  $("history").hidden = true;
-  $("history-divider").hidden = true;
+  $("tab-history").hidden = true;
   for (const tr of $("point-rows").querySelectorAll("tr.selected")) tr.classList.remove("selected");
+  if (state.panelTab === "history") showPanelTab("frames");
 }
 
-$("history-close").addEventListener("click", closeHistory);
+// The × sits inside the tab, so its click must not also select the tab it just hid.
+$("history-close").addEventListener("click", (event) => {
+  event.stopPropagation();
+  closeHistory();
+});
+// The × is a span, out of the tab order; Delete on the focused tab closes the history instead.
+$("tab-history").addEventListener("keydown", (event) => {
+  if (event.key !== "Delete") return;
+  event.preventDefault();
+  closeHistory();
+  $("tab-frames").focus();
+});
 
 // A stale mark repeats the last report with stale set; only fresh reports join the history.
 function appendHistory(rows) {
@@ -713,7 +726,7 @@ function appendHistory(rows) {
 }
 
 function historyRow(row) {
-  return h("tr", { class: row.frame !== null ? "pick" : "", onclick: () => row.frame !== null && selectEntry(row.frame, true) },
+  return h("tr", { class: row.frame !== null ? "pick" : "", onclick: () => row.frame !== null && showFrame(row.frame) },
     h("td", {}, clock(row.received)),
     h("td", { class: "r" }, String(row.value)),
     h("td", {}, row.flags.map((flag, i) =>
@@ -727,12 +740,11 @@ function historyRow(row) {
 
 function renderHistory() {
   const history = state.history;
-  $("history").hidden = !history;
-  $("history-divider").hidden = !history;
+  $("tab-history").hidden = !history;
   if (!history) return;
   const label = POINT_TABS.find(([type]) => type === history.type)[1];
   const point = state.profile.get(history.key);
-  $("history-title").textContent = `${label} ${history.index}${point ? ` · ${point.name}` : ""}`;
+  $("history-title").textContent = `${label} ${history.index}${point ? ` ${point.name}` : ""}`;
   $("history-count").textContent = history.rows.length ? `${history.rows.length} reports` : "";
   $("history-csv").href = `/download/history.csv?type=${encodeURIComponent(history.type)}&index=${history.index}`;
   const canTrend = trendable(history.type);
@@ -939,7 +951,7 @@ function renderTrend() {
   hit.addEventListener("pointerleave", () => hoverTrend(null));
   hit.addEventListener("click", (event) => {
     const p = nearestTrendPoint(event.clientX - box.getBoundingClientRect().left);
-    if (p && p.row.frame !== null) selectEntry(p.row.frame, true);
+    if (p && p.row.frame !== null) showFrame(p.row.frame);
   });
   box.replaceChildren(svg("svg", { width, height, role: "img", "aria-label": "Trend of the point's reports" }, layers), tip);
 }
@@ -999,8 +1011,11 @@ new ResizeObserver(() => {
   if (state.history && !$("trend").hidden) renderTrend();
 }).observe($("trend-chart"));
 
+// Picking never expands a collapsed panel, so stepping through points with the arrow keys
+// leaves it hidden; on Control the tab stays, so several points can be operated in turn.
 function pickPoint(row) {
   openHistory(row.type, row.index);
+  if (state.panelTab !== "control") showPanelTab("history");
   const kinds = { binary_output: "crob", analog_output: "analog", octet_string: "octet_string" };
   if (Object.hasOwn(kinds, row.type)) {
     const kind = kinds[row.type];
@@ -1008,7 +1023,7 @@ function pickPoint(row) {
     showControlFields();
     $("control-index").value = row.index;
   }
-  if (row.frame !== null) selectEntry(row.frame, true);
+  if (row.frame !== null) selectEntry(row.frame, false);
 }
 
 // -- Controls ----------------------------------------------------------------
@@ -1177,18 +1192,60 @@ $("log-pause").addEventListener("click", () => {
 
 $("log-clear").addEventListener("click", () => send({ type: "log_clear" }));
 
-// Rows keep arriving while the panes are hidden, so showing them again lands on the newest.
-function setLogCollapsed(collapsed) {
-  $("workspace").classList.toggle("log-collapsed", collapsed);
-  $("log-toggle").setAttribute("aria-expanded", String(!collapsed));
-  localStorage.setItem("log-collapsed", collapsed ? "1" : "");
-  if (!collapsed && !state.paused) $("log-scroll").scrollTop = $("log-scroll").scrollHeight;
+// -- Panel -------------------------------------------------------------------
+
+// Each panel tab with its tab button, tools and body.
+const PANEL_TABS = {
+  frames: ["tab-frames", "frames-tools", "log-panes"],
+  history: ["tab-history", "history-tools", "history-body"],
+};
+
+// Frame rows keep arriving while the log is hidden, so showing it again lands on the newest.
+function followNewest() {
+  if (!state.paused) $("log-scroll").scrollTop = $("log-scroll").scrollHeight;
 }
 
-$("log-toggle").addEventListener("click", () => {
-  setLogCollapsed(!$("workspace").classList.contains("log-collapsed"));
+// History needs a picked point, and a remembered tab this page does not have shows Frames.
+function showPanelTab(name) {
+  let tab = Object.hasOwn(PANEL_TABS, name) ? name : "frames";
+  if (tab === "history" && !state.history) tab = "frames";
+  const returning = tab === "frames" && state.panelTab !== "frames";
+  state.panelTab = tab;
+  localStorage.setItem("panel-tab", tab);
+  for (const [other, [tabId, toolsId, bodyId]] of Object.entries(PANEL_TABS)) {
+    $(tabId).setAttribute("aria-selected", String(other === tab));
+    $(toolsId).hidden = other !== tab;
+    $(bodyId).hidden = other !== tab;
+  }
+  if (returning) followNewest();
+}
+
+function setPanelCollapsed(collapsed) {
+  $("workspace").classList.toggle("panel-collapsed", collapsed);
+  $("panel-toggle").setAttribute("aria-expanded", String(!collapsed));
+  localStorage.setItem("panel-collapsed", collapsed ? "1" : "");
+  if (!collapsed && state.panelTab === "frames") followNewest();
+}
+
+// A frame number elsewhere on the page shows that frame in the log.
+function showFrame(number) {
+  setPanelCollapsed(false);
+  showPanelTab("frames");
+  selectEntry(number, true);
+}
+
+for (const [name, [tabId]] of Object.entries(PANEL_TABS)) {
+  $(tabId).addEventListener("click", () => {
+    setPanelCollapsed(false);
+    showPanelTab(name);
+  });
+}
+
+$("panel-toggle").addEventListener("click", () => {
+  setPanelCollapsed(!$("workspace").classList.contains("panel-collapsed"));
 });
-setLogCollapsed(localStorage.getItem("log-collapsed") === "1");
+showPanelTab(state.panelTab);
+setPanelCollapsed(localStorage.getItem("panel-collapsed") === "1");
 
 function selectEntry(number, scroll) {
   state.selected = number;
@@ -1259,8 +1316,7 @@ function resizer(divider, target, min) {
   });
 }
 
-resizer($("history-divider"), $("history"), 90);
-resizer($("divider"), $("log"), 120);
+resizer($("divider"), $("panel"), 120);
 
 renderTabs();
 openSocket();

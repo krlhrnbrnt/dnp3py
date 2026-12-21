@@ -83,18 +83,14 @@ def test_control_results_can_be_cleared() -> None:
     assert '$("results-clear").addEventListener("click"' in script
 
 
-def test_frame_log_can_be_collapsed() -> None:
-    index = (STATIC / "index.html").read_text(encoding="utf-8")
-    assert re.search(r'<button type="button" id="log-toggle"[^>]*aria-expanded="true"', index)
-    script = (STATIC / "app.js").read_text(encoding="utf-8")
-    assert '$("log-toggle").addEventListener("click"' in script
-    assert '"log-collapsed"' in script
-    css = (STATIC / "style.css").read_text(encoding="utf-8")
-    assert ".log-collapsed .log-panes" in css and ".log-collapsed #divider" in css
-
-
 def read(name: str) -> str:
     return (STATIC / name).read_text(encoding="utf-8")
+
+
+def function_body(script: str, name: str) -> str:
+    """The source of one top-level `function name(...) { ... }` in a script."""
+    body = script[script.index(f"function {name}") :]
+    return body[: body.index("\n}\n")]
 
 
 def menu(index: str, menu_id: str) -> str:
@@ -226,7 +222,7 @@ def test_restarts_ask_for_confirmation_and_notices_show() -> None:
 
 def test_point_history_panel() -> None:
     index = read("index.html")
-    history = index[index.index('id="history"') :]
+    history = index[index.index('id="panel"') :]
     for element_id in ("history-title", "history-rows", "history-csv", "history-close", "history-empty"):
         assert f'id="{element_id}"' in history, element_id
     script = read("app.js")
@@ -234,41 +230,14 @@ def test_point_history_panel() -> None:
     assert "/download/history.csv" in script
 
 
-def test_history_and_log_resize_against_the_points() -> None:
-    # The history and the frame log each keep their own height and the points fill the rest,
-    # so each divider resizes the section below it and moves nothing but the points.
-    index = read("index.html")
-    workspace = index[index.index('<main id="workspace"') :]
-    order = [
-        workspace.index(marker)
-        for marker in ('id="upper"', 'id="history-divider"', 'id="history"', 'id="divider"', 'id="log"')
-    ]
-    assert order == sorted(order)
-    assert re.search(r'<div id="history-divider" class="divider"[^>]*role="separator"', workspace)
-    script = read("app.js")
-    assert 'resizer($("history-divider"), $("history")' in script and 'resizer($("divider"), $("log")' in script
-    css = read("style.css")
-    assert re.search(r"\.upper \{[^}]*flex: 1", css)
-
-
 def test_history_shows_a_trend() -> None:
     index = read("index.html")
-    history = index[index.index('id="history"') :]
+    history = index[index.index('id="panel"') :]
     for element_id in ("history-view", "trend", "trend-chart", "trend-deadband", "trend-stats", "trend-tip"):
         assert f'id="{element_id}"' in history, element_id
     script = read("app.js")
     assert 'from "./trend.js"' in script
     assert "createElementNS" in script
-
-
-def test_history_stays_resizable_with_the_log_collapsed() -> None:
-    css = read("style.css")
-    assert ".log-collapsed #divider" in css
-    assert ".log-collapsed #history-divider" not in css
-    script = read("app.js")
-    body = script[script.index("function resizer") :]
-    body = body[: body.index("\n}\n")]
-    assert '"log-collapsed"' not in body
 
 
 def test_stale_points_and_a_down_link_are_dimmed() -> None:
@@ -291,8 +260,7 @@ def test_stats_open_from_a_menu() -> None:
 def test_reconnect_is_a_setting_with_a_countdown() -> None:
     script = read("app.js")
     assert '["auto-reconnect", "auto_reconnect"]' in script
-    body = script[script.index("function renderStatus") :]
-    body = body[: body.index("\n}\n")]
+    body = function_body(script, "renderStatus")
     # While a retry waits, Disconnect stays offered to stop it.
     assert "retry_in" in body and '$("disconnect-button").hidden' in body
     assert "function tickRetry" in script
@@ -310,3 +278,32 @@ def test_arrow_keys_move_through_the_points() -> None:
     handler = script[script.index('$("points-scroll").addEventListener("keydown"') :]
     handler = handler[: handler.index("\n});\n")]
     assert '"ArrowDown"' in handler and '"ArrowUp"' in handler and "preventDefault" in handler
+
+
+def test_one_panel_holds_frames_and_history() -> None:
+    index = read("index.html")
+    workspace = index[index.index('<main id="workspace"') :]
+    order = [workspace.index(m) for m in ('id="upper"', 'id="divider"', 'id="panel"')]
+    assert order == sorted(order)
+    assert 'id="history-divider"' not in index and 'id="log-toggle"' not in index
+    panel = workspace[workspace.index('id="panel"') :]
+    for element_id in ("panel-tabs", "tab-frames", "tab-history", "panel-toggle", "log-panes", "history-body"):
+        assert f'id="{element_id}"' in panel, element_id
+    script = read("app.js")
+    assert 'resizer($("divider"), $("panel")' in script
+    assert '"panel-tab"' in script and '"panel-collapsed"' in script
+    # The points fill what the panel leaves, so the divider moves nothing but the points.
+    assert re.search(r"\.upper \{[^}]*flex: 1", read("style.css"))
+
+
+def test_picking_a_point_neither_expands_the_panel_nor_leaves_control() -> None:
+    body = function_body(read("app.js"), "pickPoint")
+    assert 'showPanelTab("history")' in body and '"control"' in body
+    assert "setPanelCollapsed" not in body
+
+
+def test_frame_numbers_open_the_frames_tab() -> None:
+    script = read("app.js")
+    assert "showFrame(" in function_body(script, "historyRow")
+    css = read("style.css")
+    assert ".panel-collapsed #divider" in css

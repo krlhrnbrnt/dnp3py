@@ -203,70 +203,71 @@
     </section>
   </section>
 
-  <div id="history-divider" class="divider" role="separator" aria-orientation="horizontal" tabindex="0" title="Drag to resize" hidden></div>
-
-  <section id="history" class="history" aria-label="Point history" hidden>
-    <div class="history-head">
-      <span class="sec">History</span>
-      <span id="history-title" class="history-title"></span>
-      <span id="history-count" class="muted"></span>
-      <div id="history-view" class="seg small-seg" role="radiogroup" aria-label="History view">
-        <label><input type="radio" name="history-view" value="table" checked> Table</label>
-        <label><input type="radio" name="history-view" value="trend"> Trend</label>
-      </div>
-      <span class="spacer"></span>
-      <a id="history-csv" class="button quiet small" href="#" download>CSV</a>
-      <button type="button" id="history-close" class="quiet small" aria-label="Close history">Close</button>
-    </div>
-    <div id="history-table" class="scroll">
-      <table class="grid data history-table">
-        <thead><tr><th>Received</th><th class="r">Value</th><th>Flags</th><th>Event time</th><th>Source</th><th>Object</th><th class="r">Frame</th></tr></thead>
-        <tbody id="history-rows"></tbody>
-      </table>
-      <p id="history-empty" class="empty">No reports of this point yet.</p>
-    </div>
-    <div id="trend" class="trend" hidden>
-      <div class="trend-tools">
-        <label title="The outstation's deadband for this point, if known. A static value further than this from the last event value is a missed event.">Deadband
-          <input id="trend-deadband" type="number" min="0" step="any" class="num5" placeholder="none">
-        </label>
-        <span class="trend-legend">
-          <span><svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="4" class="mark event"/></svg> Event</span>
-          <span><svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="4" class="mark static"/></svg> Static read</span>
-          <span><svg width="12" height="12" aria-hidden="true"><path d="M6 1 11 6 6 11 1 6Z" class="mark missed"/></svg> Change with no event</span>
-          <span id="trend-band-key" hidden><svg width="14" height="10" aria-hidden="true"><rect width="14" height="10" class="band"/></svg> Deadband</span>
-        </span>
-        <span class="spacer"></span>
-        <span id="trend-stats" class="trend-stats"></span>
-      </div>
-      <div id="trend-chart" class="trend-chart">
-        <div id="trend-tip" class="trend-tip" role="status" hidden></div>
-      </div>
-    </div>
-  </section>
   <div id="divider" class="divider" role="separator" aria-orientation="horizontal" tabindex="0" title="Drag to resize"></div>
 
-  <section id="log" class="log" aria-label="Frame log">
-    <div class="log-tools">
-      <button type="button" id="log-toggle" class="quiet section-toggle" aria-expanded="true" aria-controls="log-panes"><span class="chev" aria-hidden="true"></span> <span class="sec">Frames</span></button>
-      <div class="seg" role="radiogroup" aria-label="Direction">
-        <label><input type="radio" name="dir" value="all" checked> All</label>
-        <label class="tx-text"><input type="radio" name="dir" value="TX"> Sent</label>
-        <label class="rx-text"><input type="radio" name="dir" value="RX"> Received</label>
-      </div>
-      <input id="log-filter" type="search" placeholder="Filter summaries" aria-label="Filter summaries" spellcheck="false">
-      <span class="spacer"></span>
-      <button type="button" id="log-pause">Pause</button>
-      <button type="button" id="log-clear" class="quiet">Clear</button>
-      <details id="export-menu" class="menu align-end">
-        <summary class="button quiet">Export <span class="chev" aria-hidden="true"></span></summary>
-        <div class="menu-panel" role="group" aria-label="Export">
-          <a id="download-text" href="/download/log.txt" class="item">Text log</a>
-          <a id="download-pcap" href="/download/log.pcap" class="item">Wireshark capture (.pcap)</a>
+  <section id="panel" class="panel" aria-label="Frames and history">
+    <div class="panel-head">
+      <nav id="panel-tabs" class="panel-tabs" role="tablist" aria-label="Panel">
+        <button type="button" id="tab-frames" role="tab" aria-selected="true" aria-controls="log-panes">Frames</button>
+        <button type="button" id="tab-history" role="tab" aria-selected="false" aria-controls="history-body" title="Delete closes the history" hidden>History &middot; <span id="history-title" class="history-title"></span><span id="history-close" class="tab-close" title="Close history" aria-hidden="true">&times;</span></button>
+      </nav>
+      <div id="frames-tools" class="panel-tools">
+        <div class="seg" role="radiogroup" aria-label="Direction">
+          <label><input type="radio" name="dir" value="all" checked> All</label>
+          <label class="tx-text"><input type="radio" name="dir" value="TX"> Sent</label>
+          <label class="rx-text"><input type="radio" name="dir" value="RX"> Received</label>
         </div>
-      </details>
+        <input id="log-filter" type="search" placeholder="Filter summaries" aria-label="Filter summaries" spellcheck="false">
+        <span class="spacer"></span>
+        <button type="button" id="log-pause">Pause</button>
+        <button type="button" id="log-clear" class="quiet">Clear</button>
+        <details id="export-menu" class="menu align-end">
+          <summary class="button quiet">Export <span class="chev" aria-hidden="true"></span></summary>
+          <div class="menu-panel" role="group" aria-label="Export">
+            <a id="download-text" href="/download/log.txt" class="item">Text log</a>
+            <a id="download-pcap" href="/download/log.pcap" class="item">Wireshark capture (.pcap)</a>
+          </div>
+        </details>
+      </div>
+      <div id="history-tools" class="panel-tools" hidden>
+        <div id="history-view" class="seg small-seg" role="radiogroup" aria-label="History view">
+          <label><input type="radio" name="history-view" value="table" checked> Table</label>
+          <label><input type="radio" name="history-view" value="trend"> Trend</label>
+        </div>
+        <span id="history-count" class="muted"></span>
+        <span class="spacer"></span>
+        <a id="history-csv" class="button quiet small" href="#" download>CSV</a>
+      </div>
+      <button type="button" id="panel-toggle" class="quiet panel-toggle" aria-expanded="true" aria-controls="log-panes history-body" aria-label="Panel"title="Collapse or expand the panel"><span class="chev" aria-hidden="true"></span></button>
     </div>
-    <div id="log-panes" class="log-panes">
+    <div id="history-body" class="panel-body history-body" role="tabpanel" aria-labelledby="tab-history" hidden>
+      <div id="history-table" class="scroll">
+        <table class="grid data history-table">
+          <thead><tr><th>Received</th><th class="r">Value</th><th>Flags</th><th>Event time</th><th>Source</th><th>Object</th><th class="r">Frame</th></tr></thead>
+          <tbody id="history-rows"></tbody>
+        </table>
+        <p id="history-empty" class="empty">No reports of this point yet.</p>
+      </div>
+      <div id="trend" class="trend" hidden>
+        <div class="trend-tools">
+          <label title="The outstation's deadband for this point, if known. A static value further than this from the last event value is a missed event.">Deadband
+            <input id="trend-deadband" type="number" min="0" step="any" class="num5" placeholder="none">
+          </label>
+          <span class="trend-legend">
+            <span><svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="4" class="mark event"/></svg> Event</span>
+            <span><svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="4" class="mark static"/></svg> Static read</span>
+            <span><svg width="12" height="12" aria-hidden="true"><path d="M6 1 11 6 6 11 1 6Z" class="mark missed"/></svg> Change with no event</span>
+            <span id="trend-band-key" hidden><svg width="14" height="10" aria-hidden="true"><rect width="14" height="10" class="band"/></svg> Deadband</span>
+          </span>
+          <span class="spacer"></span>
+          <span id="trend-stats" class="trend-stats"></span>
+        </div>
+        <div id="trend-chart" class="trend-chart">
+          <div id="trend-tip" class="trend-tip" role="status" hidden></div>
+        </div>
+      </div>
+    </div>
+    <div id="log-panes" class="panel-body log-panes" role="tabpanel" aria-labelledby="tab-frames">
       <div id="log-scroll" class="scroll log-list-wrap">
         <table class="grid data log-table">
           <thead><tr><th class="r">#</th><th>Time</th><th>Dir</th><th class="r">Bytes</th><th>Summary</th></tr></thead>

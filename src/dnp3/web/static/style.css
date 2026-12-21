@@ -255,8 +255,8 @@ details.align-end > .menu-panel { left: auto; right: 0; }
 .banner.warning { background: var(--rx-soft); color: var(--rx); border-color: var(--rx); }
 .banner.notice { background: var(--tx-soft); color: var(--ink); border-color: var(--tx); }
 
-/* Workspace: points and controls above, then the history and the frame log. The history and
-   the log keep their own heights and the points fill the rest, so resizing one moves only the points. */
+/* Workspace: points and controls above, then the panel. The panel keeps its own height and the
+   points fill the rest, so resizing the panel moves only the points. */
 .workspace { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .upper { display: flex; flex: 1; min-height: 120px; }
 .points { flex: 1; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--sheet); }
@@ -292,11 +292,35 @@ details.align-end > .menu-panel { left: auto; right: 0; }
 .grid .state { color: var(--muted); }
 .grid tbody tr.stale td, .grid.link-down tbody td { color: var(--muted); font-style: italic; }
 
-/* History of the selected point: a band of its own between the points and the frame log. */
-.history { flex: 0 1 auto; height: 30%; min-height: 90px; display: flex; flex-direction: column; background: var(--sheet); }
-.history-head { display: flex; align-items: center; gap: 8px; padding: 4px 10px; background: var(--panel); border-bottom: 1px solid var(--line); }
-.history-title { font-weight: 600; }
-.history .scroll { flex: 1; }
+/* Panel under the points: one height for every tab; a header row of tabs, the active tab's tools
+   and the collapse toggle, then the active tab's body. */
+.panel { flex: 0 1 auto; height: 40%; min-height: 120px; display: flex; flex-direction: column; background: var(--sheet); }
+.panel-head { display: flex; align-items: center; gap: 6px 14px; padding: 0 8px 0 10px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.panel-tabs { display: flex; align-self: stretch; gap: 2px; flex: none; }
+.panel-tabs [role="tab"] {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 6px 10px 4px;
+}
+.panel-tabs [role="tab"]:hover { background: var(--hover); }
+.panel-tabs [role="tab"][aria-selected="true"] { color: var(--ink); font-weight: 600; border-bottom-color: var(--tx); }
+.history-title { display: inline-block; max-width: 22em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.tab-close { margin-left: 4px; padding: 0 4px; border-radius: 3px; color: var(--muted); font-weight: 400; }
+.tab-close:hover { background: var(--line); color: var(--ink); }
+.panel-tools { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 5px 0; }
+.panel-tools input[type="search"] { width: 16em; }
+.panel-toggle { margin-left: auto; padding: 3px 8px; }
+.panel-toggle[aria-expanded="false"] .chev { transform: translateY(2px) rotate(-135deg); }
+
+/* Collapsed: only the header row stays; !important overrides any height set by dragging the divider. */
+.panel-collapsed .panel { height: auto !important; min-height: 0; }
+.panel-collapsed #divider, .panel-collapsed .panel-tools, .panel-collapsed .panel-body { display: none; }
+
+.history-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.history-body .scroll { flex: 1; }
 .small-seg label { padding: 1px 8px; font-size: 12px; }
 
 /* Trend of the selected point: value over time above, receipt lag of stamped reports below. */
@@ -406,17 +430,7 @@ tr.flash { animation: flash 1.2s ease-out; }
 .results li.failed .outcome { color: var(--error); font-weight: 600; }
 
 /* Frame log */
-.log { flex: 0 1 auto; height: 35%; min-height: 120px; display: flex; flex-direction: column; }
-.log-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 14px; background: var(--panel); border-bottom: 1px solid var(--line); }
-.log-tools input[type="search"] { width: 16em; }
-.section-toggle { padding: 3px 6px; }
-.section-toggle[aria-expanded="false"] .chev { transform: translateY(0) rotate(-45deg); }
 #log-pause[aria-pressed="true"] { background: var(--rx-soft); border-color: var(--rx); color: var(--rx); }
-
-/* Collapsed: only the toggle stays; !important overrides any height set by dragging the divider. */
-.log-collapsed .log { height: auto !important; min-height: 0; }
-.log-collapsed #divider, .log-collapsed .log-panes, .log-collapsed .log-tools > :not(#log-toggle) { display: none; }
-
 .log-panes { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 0.9fr); background: var(--sheet); }
 .log-list-wrap { border-right: 1px solid var(--line); }
 .log-table td:nth-child(5) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 0; width: 100%; }
