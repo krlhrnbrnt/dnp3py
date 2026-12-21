@@ -1557,9 +1557,13 @@ function selectEntry(number, scroll) {
   send({ type: "frame", number });
 }
 
+// A tree line that knows its frame octets carries them as "start-end" runs.
+const spansAttr = (node) => (node.spans && node.spans.length ? node.spans.map(([a, b]) => `${a}-${b}`).join(",") : null);
+
 function treeNode(node, depth) {
-  if (!node.children.length) return h("li", { class: "leaf" }, node.label);
-  return h("li", {}, h("details", { open: depth < 3 }, h("summary", {}, node.label),
+  const spans = spansAttr(node);
+  if (!node.children.length) return h("li", { class: "leaf", "data-spans": spans, tabindex: spans ? "0" : null }, node.label);
+  return h("li", {}, h("details", { open: depth < 3 }, h("summary", { "data-spans": spans }, node.label),
     h("ul", {}, node.children.map((child) => treeNode(child, depth + 1)))));
 }
 
@@ -1569,12 +1573,44 @@ function renderDetail(frame) {
   const bytes = frame.hex ? frame.hex.split(" ") : [];
   const lines = [];
   for (let offset = 0; offset < bytes.length; offset += 16) {
-    lines.push(h("span", { class: "offset" }, offset.toString(16).padStart(4, "0")), "  ",
-      bytes.slice(offset, offset + 16).join(" "), "\n");
+    const row = bytes.slice(offset, offset + 16).flatMap((byte, i) =>
+      [i ? " " : "", h("span", { class: "byte", "data-i": offset + i }, byte)]);
+    lines.push(h("span", { class: "offset" }, offset.toString(16).padStart(4, "0")), "  ", ...row, "\n");
   }
   $("hex").className = `scroll hex ${entry && entry.direction ? entry.direction.toLowerCase() : ""}`;
   $("hex").replaceChildren(...lines);
 }
+
+// -- Decode and hex, linked --------------------------------------------------
+
+const runs = (label) => label.dataset.spans.split(",").map((run) => run.split("-").map(Number));
+
+function highlight(label) {
+  for (const node of document.querySelectorAll("#decode .hl, #hex .hl")) node.classList.remove("hl");
+  if (!label) return;
+  label.classList.add("hl");
+  const bytes = $("hex").querySelectorAll(".byte");
+  for (const [start, end] of runs(label)) {
+    for (let i = start; i < end && i < bytes.length; i += 1) bytes[i].classList.add("hl");
+  }
+}
+
+// Pointing at a tree line marks its octets in the hex.
+const pointLine = (event) => highlight(event.target.closest("#decode [data-spans]"));
+$("decode").addEventListener("mouseover", pointLine);
+$("decode").addEventListener("focusin", pointLine);
+$("decode").addEventListener("mouseleave", () => highlight(null));
+
+// Pointing at an octet marks the innermost tree line that covers it; children follow their
+// parent in document order, so the last match is the innermost.
+$("hex").addEventListener("mouseover", (event) => {
+  const byte = event.target.closest(".byte");
+  if (!byte) return;
+  const i = Number(byte.dataset.i);
+  const lines = [...$("decode").querySelectorAll("[data-spans]")];
+  highlight(lines.findLast((line) => runs(line).some(([start, end]) => i >= start && i < end)) ?? null);
+});
+$("hex").addEventListener("mouseleave", () => highlight(null));
 
 function clearDetail() {
   $("decode").replaceChildren(h("p", { class: "empty" }, "Select a frame to see its layers."));
