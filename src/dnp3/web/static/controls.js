@@ -31,8 +31,10 @@ export function rememberOperation(recent, code) {
   return [code, ...recent.filter((other) => other !== code)].slice(0, 2);
 }
 
-// A profile that lists operations is authoritative. Without one, offer the operations used last,
-// topped up from the plain latch pair so a new point still gets two buttons.
+// A profile that lists operations is authoritative. Without one, offer the last two different
+// operations sent, topped up from the plain latch pair so a new point still gets two buttons. They
+// come back in the fixed OPERATIONS order: the row redraws on every click, and buttons that changed
+// places would turn a double click into the opposite operation.
 export function quickOperations(point, recent) {
   const supported = point?.control_operations ?? [];
   if (supported.length) return OPERATIONS.filter((code) => supported.includes(code));
@@ -40,7 +42,8 @@ export function quickOperations(point, recent) {
   for (const code of [...recent, "latch_on", "latch_off"]) {
     if (!picked.includes(code)) picked.push(code);
   }
-  return picked.slice(0, 2);
+  const offered = picked.slice(0, 2);
+  return OPERATIONS.filter((code) => offered.includes(code));
 }
 
 // A profile allowing one mode fixes it; otherwise the select-before-operate checkbox decides.

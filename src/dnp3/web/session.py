@@ -411,11 +411,22 @@ class Session:
                 select = builder.build_select()
                 result = await self._call("select-before-operate", lambda r: r.select_and_operate(select))
         except Exception as exc:
-            row = CommandResultRow(time.time(), request, (), _describe(exc), self._outstation(), self._frames(first))
+            row = CommandResultRow(
+                time.time(),
+                request,
+                (),
+                error=_describe(exc),
+                outstation=self._outstation(),
+                frames=self._frames(first),
+            )
             self._on_command(row)
             raise
         row = CommandResultRow(
-            time.time(), request, self._point_results(result), None, self._outstation(), self._frames(first)
+            time.time(),
+            request,
+            self._point_results(result),
+            outstation=self._outstation(),
+            frames=self._frames(first),
         )
         self._on_command(row)
         return row
@@ -428,12 +439,21 @@ class Session:
             await self._call(f"write g110v{len(data)} index {index}", lambda r: r.write_octet_string(index, data))
         except Exception as exc:
             error_row = CommandResultRow(
-                time.time(), request, (), _describe(exc), self._outstation(), self._frames(first)
+                time.time(),
+                request,
+                (),
+                error=_describe(exc),
+                outstation=self._outstation(),
+                frames=self._frames(first),
             )
             self._on_command(error_row)
             raise
         row = CommandResultRow(
-            time.time(), request, ((index, "SUCCESS", "SUCCESS"),), None, self._outstation(), self._frames(first)
+            time.time(),
+            request,
+            ((index, "SUCCESS", "SUCCESS"),),
+            outstation=self._outstation(),
+            frames=self._frames(first),
         )
         self._on_command(row)
         # A WRITE response carries no value, so read back what the outstation stored.

@@ -40,10 +40,15 @@ def test_profile_operations_in_fixed_order() -> None:
 
 
 @pytest.mark.parametrize("point", [None, {"control_operations": [], "control_modes": []}])
-def test_without_profile_operations_repeat_the_last_two(point: Any) -> None:
+def test_without_profile_operations_repeat_the_last_two_in_fixed_order(point: Any) -> None:
     assert call("quickOperations", point, []) == ["latch_on", "latch_off"]
-    assert call("quickOperations", point, ["pulse_on"]) == ["pulse_on", "latch_on"]
+    assert call("quickOperations", point, ["pulse_on"]) == ["latch_on", "pulse_on"]
     assert call("quickOperations", point, ["latch_off", "pulse_on"]) == ["latch_off", "pulse_on"]
+
+
+def test_quick_order_does_not_depend_on_which_was_sent_last() -> None:
+    assert call("quickOperations", None, ["latch_off", "latch_on"]) == ["latch_on", "latch_off"]
+    assert call("quickOperations", None, ["latch_on", "latch_off"]) == ["latch_on", "latch_off"]
 
 
 def test_remember_keeps_two_different_newest_first() -> None:

@@ -1208,7 +1208,7 @@ function controlRow(result, here) {
   const own = result.outstation === here;
   const point = own ? state.profile.get(controlKey(request)) : undefined;
   const name = point ? ` ${point.name}` : "";
-  const where = own ? "" : ` @ ${result.outstation}`;
+  const where = own || !result.outstation ? "" : ` @ ${result.outstation}`;
   return h("tr", { class: controlFailed(result) ? "failed" : "" },
     h("td", {}, clock(result.time, false)),
     h("td", {}, `${KIND_LABELS[request.kind]} ${request.index}${name}${where}`),

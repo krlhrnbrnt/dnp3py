@@ -293,7 +293,7 @@ details.align-end > .menu-panel { left: auto; right: 0; }
 .grid tbody tr.stale td, .grid.link-down tbody td { color: var(--muted); font-style: italic; }
 /* Last control and Operate columns, on output tabs only. */
 .grid.no-ops .op-col { display: none; }
-.grid td.last-control { max-width: 18em; overflow: hidden; text-overflow: ellipsis; color: var(--ok); }
+.grid td.last-control { max-width: 18em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--ok); }
 .grid td.last-control.failed { color: var(--error); font-weight: 600; }
 .grid td.ops { width: 1%; text-align: right; }
 .ops button { padding: 0 7px; font: 12px/1.5 var(--sans); }

@@ -131,7 +131,7 @@ pick several points in a row and operate each. If the panel is collapsed,
 picking a point leaves it collapsed, so stepping through points with the arrow
 keys does not keep opening it. Clicking a tab, a frame number or a row's "..."
 or "Set..." button expands it. The History tab shows only while a point is
-picked and is named after it, such as `History · BO 0 Breaker 52A`. Its × closes
+picked and is named after it, such as `History · Binary out 0 Breaker 52A`. Its × closes
 the history and returns to Frames, and so does Delete while the tab has focus.
 Frames keep arriving while another tab is showing; returning to Frames shows
 the newest, unless the log is paused.
@@ -212,9 +212,11 @@ Which operations a binary output offers:
   button per supported operation, in the order latch on, latch off, pulse on,
   pulse off, close, trip.
 - Otherwise two buttons: the last two different operations sent to that point,
-  most recent first, filled up from latch on and latch off. An operation is
-  remembered only once it has been sent. This is kept in the browser per
-  outstation (host, port and address) and point, so it survives a reload.
+  filled up from latch on and latch off, always in the order latch on, latch
+  off, pulse on, pulse off, close, trip so the buttons never swap places. An
+  operation is remembered only once it has been sent. This is kept in the
+  browser per outstation (host, port and address) and point, so it survives a
+  reload.
 
 A row button sends on time, off time and count from the Control tab form. The
 mode comes from the profile when it allows only one of select-before-operate
@@ -237,9 +239,9 @@ browser. Entries for another outstation than the one configured show
 "@ host:port/address" after the point. "Clear" in the panel header empties the
 log for everyone and empties the "Last control" cells.
 
-**Frame log.** The Frames tab. Every frame sent and received, plus link events, with time,
-direction, length and a one-line summary. Received frames are ochre and sent
-frames cobalt. Select a frame to see its link, transport and application layers
+**Frame log.** The Frames tab shows every frame sent and received, plus link
+events, with time, direction, length and a one-line summary. Received frames
+are ochre and sent frames cobalt. Select a frame to see its link, transport and application layers
 and its bytes. A fragment spread over several frames is decoded on the frame
 that completes it. Bytes that are not a valid frame are kept and marked in red.
 
