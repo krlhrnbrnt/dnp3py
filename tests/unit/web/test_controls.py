@@ -1,0 +1,83 @@
+"""The web master's quick control buttons and last control per point, run in Node."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+CONTROLS = Path(__file__).resolve().parents[3] / "src" / "dnp3" / "web" / "static" / "controls.js"
+
+pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the browser module")
+
+
+def call(function: str, *args: Any) -> Any:
+    script = (
+        f"import * as controls from {json.dumps(CONTROLS.as_uri())};"
+        f"const args = JSON.parse(process.argv[1]);"
+        f"process.stdout.write(JSON.stringify(controls.{function}(...args)));"
+    )
+    done = subprocess.run(
+        ["node", "--input-type=module", "-e", script, json.dumps(args)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return json.loads(done.stdout)
+
+
+def result(time: float, kind: str, index: int, outstation: str) -> dict[str, Any]:
+    return {"time": time, "request": {"kind": kind, "index": index}, "outstation": outstation}
+
+
+def test_profile_operations_in_fixed_order() -> None:
+    point = {"control_operations": ["trip", "latch_on", "pulse_on"], "control_modes": []}
+    assert call("quickOperations", point, ["pulse_off"]) == ["latch_on", "pulse_on", "trip"]
+
+
+@pytest.mark.parametrize("point", [None, {"control_operations": [], "control_modes": []}])
+def test_without_profile_operations_repeat_the_last_two(point: Any) -> None:
+    assert call("quickOperations", point, []) == ["latch_on", "latch_off"]
+    assert call("quickOperations", point, ["pulse_on"]) == ["pulse_on", "latch_on"]
+    assert call("quickOperations", point, ["latch_off", "pulse_on"]) == ["latch_off", "pulse_on"]
+
+
+def test_remember_keeps_two_different_newest_first() -> None:
+    assert call("rememberOperation", ["latch_on", "latch_off"], "latch_off") == ["latch_off", "latch_on"]
+    assert call("rememberOperation", ["latch_on", "latch_off"], "pulse_on") == ["pulse_on", "latch_on"]
+
+
+@pytest.mark.parametrize(
+    "modes, checked, mode",
+    [(["sbo"], False, "sbo"), (["direct"], True, "direct"), ([], True, "sbo"), (["sbo", "direct"], False, "direct")],
+)
+def test_mode_follows_the_profile_when_it_allows_only_one(modes: list[str], checked: bool, mode: str) -> None:
+    assert call("quickMode", {"control_operations": [], "control_modes": modes}, checked) == mode
+
+
+def test_mode_without_a_point_follows_the_checkbox() -> None:
+    assert call("quickMode", None, True) == "sbo"
+    assert call("quickMode", None, False) == "direct"
+
+
+def test_last_control_per_point_for_this_outstation_only() -> None:
+    controls = [
+        result(1, "crob", 0, "a:1/1"),
+        result(3, "crob", 0, "a:1/1"),
+        result(2, "crob", 1, "b:1/1"),
+        result(2, "analog", 0, "a:1/1"),
+    ]
+    last = call("lastControls", controls, "a:1/1")
+    assert sorted(last) == ["analog_output:0", "binary_output:0"]
+    assert last["binary_output:0"]["time"] == 3
+
+
+def test_keys_and_labels() -> None:
+    assert call("controlKey", {"kind": "analog", "index": 2}) == "analog_output:2"
+    assert call("controlKey", {"kind": "crob", "index": 1}) == "binary_output:1"
+    assert call("controlKey", {"kind": "octet_string", "index": 0}) == "octet_string:0"
+    assert call("outstationLabel", {"host": "h", "port": 20000, "outstation_address": 10}) == "h:20000/10"
