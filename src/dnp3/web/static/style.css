@@ -285,6 +285,9 @@ details.align-end > .menu-panel { left: auto; right: 0; }
 .tabs .missing-count { color: var(--rx); }
 .tabs .extra-count { color: var(--error); }
 #point-search { width: 14em; margin-bottom: 4px; }
+#point-filter { margin-bottom: 4px; }
+/* A filter that hides points is easy to forget; it stays marked while on. */
+#point-filter.active { border-color: var(--tx); background: var(--tx-soft); }
 .profile-name { display: inline-block; vertical-align: bottom; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 16em; }
 .grid.no-scaled .scaled, .grid.no-profile .profile-col { display: none; }
 .grid tbody tr.missing td { color: var(--muted); }

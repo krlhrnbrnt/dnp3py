@@ -4,7 +4,7 @@
 
 import { controlKey, lastControls, outstationLabel, quickMode, quickOperations, rememberOperation } from "./controls.js";
 import { analyse, niceTicks, trendable } from "./trend.js";
-import { badFlag, formatValue } from "./view.js";
+import { badFlag, formatValue, pointShown } from "./view.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -67,6 +67,8 @@ const state = {
   dir: "all",
   filter: "",
   search: "",
+  // Point filter: "all", "problems", "missing" or "extra"; the last two need a profile.
+  pointFilter: localStorage.getItem("point-filter") || "all",
   // Point whose history is open: { key, type, index, rows }, rows oldest first.
   history: null,
   // Every control result the server holds, oldest first.
@@ -526,10 +528,12 @@ $("scan-add").addEventListener("click", () => {
 const key = (row) => `${row.type}:${row.index}`;
 const MAX_PROFILE_BYTES = 10000000;
 
-// A point matches the search when its index, profile name or description contains the text.
+// A point matches when the point filter keeps it and its index, profile name or description
+// contains the search text.
 function matches(k, index) {
-  if (!state.search) return true;
   const point = state.profile.get(k);
+  if (!pointShown(state.pointFilter, state.points.get(k) ?? null, point ?? null, state.profileLoaded)) return false;
+  if (!state.search) return true;
   const text = point ? `${index}
 ${point.name}
 ${point.description}` : String(index);
@@ -589,13 +593,14 @@ function renderTabs() {
     const counts = tabCounts(type);
     const expected = counts.total - counts.extra;
     const reported = expected - counts.missing;
-    const figures = state.profileLoaded
+    // Under a filter the reported/expected figures would count only what it keeps, so show the row count.
+    const figures = state.profileLoaded && state.pointFilter === "all"
       ? [h("span", { class: counts.missing ? "count missing-count" : "count" }, `${reported}/${expected}`),
         counts.extra ? h("span", { class: "count extra-count" }, `+${counts.extra}`) : ""]
       : [h("span", { class: "count" }, counts.total)];
     return h("button", {
       type: "button", role: "tab", "aria-selected": String(type === state.tab),
-      title: state.profileLoaded
+      title: state.profileLoaded && state.pointFilter === "all"
         ? `${expected} in profile, ${reported} reported, ${counts.missing} missing, ${counts.extra} not in profile`
         : null,
       onclick: () => { state.tab = type; renderTabs(); renderPoints(); },
@@ -670,7 +675,8 @@ function renderPoints() {
   $("points-table").classList.toggle("no-scaled", !scaledTab);
   $("points-table").classList.toggle("no-profile", !state.profileLoaded);
   $("points-empty").hidden = state.points.size > 0 || state.profile.size > 0;
-  $("points-no-match").hidden = !state.search || keys.length > 0;
+  $("points-no-match").hidden = (!state.search && state.pointFilter === "all") || keys.length > 0
+    || !$("points-empty").hidden;
 }
 
 // Up and down step through the rows a click would pick and act as that click: the history,
@@ -692,6 +698,25 @@ $("points-scroll").addEventListener("keydown", (event) => {
   stepPoint(event.key === "ArrowDown" ? 1 : -1);
 });
 
+// "Not reported" and "Not in profile" compare against a profile, so they need one loaded.
+function renderPointFilter() {
+  const options = [...$("point-filter").options];
+  const needsProfile = (value) => value === "missing" || value === "extra";
+  for (const option of options) option.disabled = !state.profileLoaded && needsProfile(option.value);
+  const known = options.some((option) => option.value === state.pointFilter);
+  if (!known || (!state.profileLoaded && needsProfile(state.pointFilter))) state.pointFilter = "all";
+  $("point-filter").value = state.pointFilter;
+  $("point-filter").classList.toggle("active", state.pointFilter !== "all");
+}
+
+$("point-filter").addEventListener("change", () => {
+  state.pointFilter = $("point-filter").value;
+  localStorage.setItem("point-filter", state.pointFilter);
+  renderPointFilter();
+  renderTabs();
+  renderPoints();
+});
+
 $("point-search").addEventListener("input", () => {
   state.search = $("point-search").value.trim().toLowerCase();
   renderTabs();
@@ -706,7 +731,8 @@ function updatePoints(rows) {
     state.points.set(key(row), row);
   }
   renderTabs();
-  if (newRows) {
+  // A report can move a point into or out of the filter.
+  if (newRows || state.pointFilter !== "all") {
     renderPoints();
     return;
   }
@@ -722,6 +748,7 @@ function renderProfile(profile) {
   $("profile-name").title = profile ? `${profile.source}: ${profile.points.length} points` : "";
   $("profile-clear").hidden = !profile;
   $("profile-load").textContent = profile ? "Change profile" : "Load profile";
+  renderPointFilter();
   renderTabs();
   renderPoints();
 }
@@ -1478,6 +1505,8 @@ function resizer(divider, target, min) {
 
 resizer($("divider"), $("panel"), 120);
 
+// The stored filter is checked against the profile once the snapshot brings it.
+$("point-filter").value = state.pointFilter;
 renderTabs();
 renderControls();
 openSocket();
