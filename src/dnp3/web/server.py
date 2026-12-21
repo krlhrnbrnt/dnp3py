@@ -170,7 +170,10 @@ def control_from_message(msg: Mapping[str, Any]) -> ControlRequest:
 
 
 def _tree(nodes: tuple[TreeNode, ...]) -> list[dict[str, Any]]:
-    return [{"label": node.label, "children": _tree(node.children)} for node in nodes]
+    return [
+        {"label": node.label, "children": _tree(node.children), "spans": [list(span) for span in node.spans]}
+        for node in nodes
+    ]
 
 
 def _entry(entry: LogEntry) -> dict[str, Any]:

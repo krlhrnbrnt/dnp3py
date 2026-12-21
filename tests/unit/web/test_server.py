@@ -355,6 +355,7 @@ async def test_frame_detail(client: TestClient) -> None:
     assert detail["number"] == frame["number"]
     assert detail["hex"].startswith("05 64")
     assert detail["tree"][0]["label"].startswith("Link:")
+    assert detail["tree"][0]["spans"] == [[0, 10]]
 
 
 async def test_download_text_and_pcap(client: TestClient) -> None:

@@ -104,3 +104,59 @@ def test_junk() -> None:
 def test_bad_frame() -> None:
     decode = FragmentDecoder(Direction.RX).decode(RawFrame(Direction.RX, b"\x05\x64", 0.0, None, "CRC mismatch"))
     assert decode.summary == "bad frame: CRC mismatch"
+
+
+def covered(frame: bytes, node: TreeNode) -> bytes:
+    return b"".join(frame[start:end] for start, end in node.spans)
+
+
+def test_link_and_transport_spans() -> None:
+    [frame] = request_frames(build_integrity_poll(seq=3))
+    decode = FragmentDecoder(Direction.TX).decode(raw(frame, Direction.TX))
+    link, transport, _ = decode.tree
+    assert link.spans == ((0, 10),)
+    assert transport.spans == ((10, 11),)
+
+
+def test_link_only_frame_spans_its_header() -> None:
+    decode = FragmentDecoder(Direction.TX).decode(raw(reset_link(), Direction.TX))
+    assert decode.tree[0].spans == ((0, 10),)
+
+
+def test_request_header_and_objects_span_their_bytes() -> None:
+    request = build_integrity_poll(seq=3)
+    [frame] = request_frames(request)
+    app = FragmentDecoder(Direction.TX).decode(raw(frame, Direction.TX)).tree[2]
+    assert covered(frame, app) == request.to_bytes()[:2]
+    assert [covered(frame, node) for node in app.children] == [block.to_bytes() for block in request.objects]
+
+
+def test_response_objects_skip_the_crcs_between_data_blocks() -> None:
+    blocks = (analog_range_block(0, list(range(10))), analog_range_block(20, [1, 2]))
+    response = build_response(blocks, iin=IIN.DEVICE_RESTART, seq=4)
+    [frame] = fragment_frames(response.to_bytes(), from_master=False)
+    app = FragmentDecoder(Direction.RX).decode(raw(frame, Direction.RX)).tree[2]
+    assert covered(frame, app) == response.to_bytes()[:4]
+    first, second = app.children
+    # The first block's 35 octets cross two CRCs, so they come in three runs.
+    assert len(first.spans) == 3
+    assert covered(frame, first) == blocks[0].to_bytes()
+    assert covered(frame, second) == blocks[1].to_bytes()
+
+
+def test_truncation_spans_what_was_left_unparsed() -> None:
+    response = build_response((analog_range_block(0, [5]),), seq=1).to_bytes() + b"\x1e"
+    [frame] = fragment_frames(response, from_master=False)
+    app = FragmentDecoder(Direction.RX).decode(raw(frame, Direction.RX)).tree[2]
+    assert app.children[-1].label.startswith("parsing stopped")
+    assert covered(frame, app.children[-1]) == b"\x1e"
+
+
+def test_fragment_over_several_frames_has_no_application_spans() -> None:
+    response = build_response((analog_range_block(0, list(range(100))),), seq=1)
+    frames = fragment_frames(response.to_bytes(), from_master=False)
+    decoder = FragmentDecoder(Direction.RX)
+    decoder.decode(raw(frames[0], Direction.RX))
+    link, transport, app = decoder.decode(raw(frames[1], Direction.RX)).tree
+    assert link.spans and transport.spans
+    assert app.spans == () and all(node.spans == () for node in app.children)
