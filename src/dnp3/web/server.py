@@ -417,12 +417,14 @@ class WebState:
         self, ws: web.WebSocketResponse, msg_type: str, action: Awaitable[Any], request_id: str | None
     ) -> None:
         try:
-            await action
+            result = await action
         except Exception as exc:
             await self._error(ws, msg_type, exc)
             await self._done(ws, msg_type, request_id, ok=False)
         else:
-            await self._done(ws, msg_type, request_id, ok=True)
+            # A control the outstation answered but refused is not an error, yet it did not succeed.
+            refused = isinstance(result, CommandResultRow) and any(status != "SUCCESS" for *_, status in result.points)
+            await self._done(ws, msg_type, request_id, ok=not refused)
 
     @staticmethod
     async def _done(ws: web.WebSocketResponse, msg_type: str | None, request_id: str | None, *, ok: bool) -> None:

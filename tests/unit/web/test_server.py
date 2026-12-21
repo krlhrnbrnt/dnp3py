@@ -184,6 +184,20 @@ async def test_failed_request_with_id_is_acknowledged_after_its_error(client: Te
     assert kinds.index("error") < kinds.index("done")
 
 
+@pytest.mark.parametrize(("status", "ok"), [("SUCCESS", True), ("NOT_SUPPORTED", False)])
+async def test_control_is_acknowledged_by_the_outstation_status(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, status: str, ok: bool
+) -> None:
+    async def operate(request: ControlRequest) -> CommandResultRow:
+        return CommandResultRow(0.0, request, ((request.index, "SELECT_FAIL", status),))
+
+    monkeypatch.setattr(client.app[STATE].session, "operate", operate)
+    ws = await client.ws_connect("/ws")
+    await receive(ws, "snapshot")
+    await ws.send_json({"type": "command", "kind": "crob", "index": 1, "mode": "sbo", "code": "latch_on", "id": "c1"})
+    assert (await receive(ws, "done"))["ok"] is ok
+
+
 async def test_refused_message_with_id_is_acknowledged(client: TestClient) -> None:
     ws = await client.ws_connect("/ws")
     await receive(ws, "snapshot")
