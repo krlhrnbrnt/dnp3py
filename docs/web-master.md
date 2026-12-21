@@ -84,6 +84,13 @@ that time. The master does not answer IIN bits
 on its own: when the outstation reports a restart or asks for time, the badge
 shows it and you choose what to send.
 
+While a read, action or control runs, its button shows a spinner and cannot be
+pressed again; when it ends the button shows a ✓ or ✗ for a moment. A note next
+to the Stats button names the request running, or the last one finished with its
+✓ or ✗, which also covers requests picked from a menu. A control counts as
+failed when the outstation refuses any of its points, not only when nothing came
+back.
+
 **Stats.** Counts of what crossed the link: connects and link drops, frames
 sent and received, bad frames (bytes that are no frame, or a frame failing its
 CRC), requests, responses, unsolicited responses and confirms, timeouts,
@@ -106,14 +113,26 @@ of the bottom panel (see below). With the table focused, the up and down arrow
 keys move to the previous or next row and act as a click on it.
 Clicking a binary or analog output or an octet string also fills in the
 control form's output type and index. An octet string made only of printable ASCII
-shows as quoted text, such as `"MyStation"`; any other shows as hex.
+shows as quoted text, such as `"MyStation"`; any other shows as hex. A value
+sent as a 32-bit float is shown with the digits that float holds, so 12.3 reads
+12.3 rather than 12.300000190734863; hover it to see the value as received.
 A point the latest integrity poll did not report is shown stale, in
 muted italics, until it is reported again: its value is the last one known.
 An outstation may leave some points out of class 0 on purpose; a range read
 refreshes those. While the link is down every value is shown that way.
 The search box narrows the tab to points whose index, profile name or
 description contains the text, ignoring case; while it holds text, each tab
-counts only its matching points.
+counts only its matching points. The list next to it filters the points:
+
+- *Needs a look:* stale points, points with a bad flag (comm lost, remote or
+  local forced, over range, reference error, restart), and points reported with
+  flags but without ONLINE.
+- *Not reported:* profile points the outstation has not reported.
+- *Not in profile:* reported points the profile does not list.
+
+The last two need a loaded profile. While a filter is on, the list is
+highlighted and each tab counts the points it keeps. The page remembers the
+filter.
 
 **Bottom panel.** Under the points sits one panel with three tabs: Frames, History
 and Control. The tab buttons are on the left of its header, followed by the
@@ -225,7 +244,9 @@ before operate" box. A point the profile does not describe is controlled the
 same way, with the latest operations and the form's mode.
 
 *Control tab.* The form on one line takes the output type, index, the fields
-for that type and the mode, and works for any index, reported or not. Below it
+for that type and the mode, and works for any index, reported or not. Next to
+the index it shows the profile's name for that output, or "not in profile" when
+a profile is loaded and does not list it. Below it
 is the log of every control sent, newest first: time, point, command, mode,
 result and the frames involved. The result is the outstation's status code for
 each point, or the error when nothing was sent or answered; failures are shown
@@ -240,9 +261,15 @@ browser. Entries for another outstation than the one configured show
 log for everyone and empties the "Last control" cells.
 
 **Frame log.** The Frames tab shows every frame sent and received, plus link
-events, with time, direction, length and a one-line summary. Received frames
+events, with time, gap, direction, length and a one-line summary. The gap is
+the time since the frame before it, sent or received, even when the direction
+filter or search hides that frame; a response's gap is how long the
+outstation took to answer. Received frames
 are ochre and sent frames cobalt. Select a frame to see its link, transport and application layers
-and its bytes. A fragment spread over several frames is decoded on the frame
+and its bytes. Pointing at a line of the decode marks the bytes it describes,
+and pointing at a byte marks the line that covers it; the link CRCs belong to
+no line. Object lines mark their bytes only when the fragment fits in one
+frame. A fragment spread over several frames is decoded on the frame
 that completes it. Bytes that are not a valid frame are kept and marked in red.
 
 **Downloads.** "Download text" saves the log with decodes and hex dumps.
