@@ -83,3 +83,12 @@ def test_junk_frame_and_error_event_marked_error() -> None:
     assert log.add_frame(junk, FrameDecode("junk, 1 bytes", ())).error
     event = log.add_event("link lost", 1.0, error=True)
     assert event.error and event.kind is EntryKind.EVENT and event.direction is None and event.data == b""
+
+
+def test_next_number_is_the_number_the_next_entry_gets() -> None:
+    log = FrameLog()
+    assert log.next_number == 1
+    entry = log.add_event("x", 0.0)
+    assert entry.number == 1 and log.next_number == 2
+    log.clear()
+    assert log.next_number == 2

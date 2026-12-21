@@ -84,6 +84,7 @@ class Rig:
     ends: list[SimulatorChannel] = field(default_factory=list)
     masters: list[KillableChannel] = field(default_factory=list)
     session: Session | None = None
+    settings: ConnectionSettings = QUIET
 
     def factory(self, settings: ConnectionSettings) -> Channel:
         a, b = create_channel_pair()
@@ -110,6 +111,7 @@ class Rig:
 
     async def connect(self, settings: ConnectionSettings = QUIET, scans: tuple[ScanSettings, ...] = ()) -> Session:
         session = self.session or self.make()
+        self.settings = settings
         before = len(self.ends)
         connecting = asyncio.create_task(session.connect(settings, scans))
         while len(self.ends) == before:
@@ -316,6 +318,36 @@ async def test_octet_string_write_then_read_back(rig: Rig) -> None:
     assert requests[1][2:4] == bytes([110, 0])  # g110v0
     assert row.points == ((3, "SUCCESS", "SUCCESS"),) and row.error is None
     assert rig.commands == [row]
+
+
+async def test_operate_records_its_frames_and_outstation(rig: Rig) -> None:
+    session = await rig.connect()
+    first = rig.log.next_number
+    responder = answer_requests(rig.peer, 1, {FunctionCode.DIRECT_OPERATE: echo_reply(CommandStatus.SUCCESS)})
+    row = await session.operate(ControlRequest(kind="crob", index=3, mode="direct", code="trip"))
+    await responder
+    assert row.frames == (first, rig.log.next_number - 1)
+    assert row.frames[1] > row.frames[0]
+    assert row.outstation == f"{rig.settings.host}:{rig.settings.port}/{rig.settings.outstation_address}"
+
+
+async def test_octet_string_frames_stop_before_the_read_back(rig: Rig) -> None:
+    # The WRITE and its response only; the read-back READ comes after the range.
+    session = await rig.connect()
+    first = rig.log.next_number
+    responder = answer_requests(rig.peer, 2)
+    row = await session.operate(ControlRequest(kind="octet_string", index=3, mode="direct", text="MyStation"))
+    await responder
+    assert row.frames is not None
+    assert row.frames[0] == first and row.frames[1] > row.frames[0]
+    assert row.frames[1] < rig.log.next_number - 1
+
+
+async def test_control_while_offline_has_no_frames(rig: Rig) -> None:
+    session = rig.make()
+    with pytest.raises(SessionError):
+        await session.operate(ControlRequest(kind="crob", index=3, mode="direct", code="trip"))
+    assert rig.commands[0].frames is None and rig.commands[0].outstation == ""
 
 
 async def test_rejected_octet_string_write_reports_error_and_skips_read(rig: Rig) -> None:

@@ -117,12 +117,17 @@ class CommandResultRow:
     """Outcome of one control: per point (index, `CommandPointState` name, `CommandStatus` name), or an error.
 
     An accepted octet string write reports its one point with state and status SUCCESS.
+
+    `outstation` is `host:port/address` of the settings the session last opened, empty if it never opened one.
+    `frames` is the first and last frame log entry numbers added while the control ran, None if none were added.
     """
 
     time: float
     request: ControlRequest
     points: tuple[tuple[int, str, str], ...]
     error: str | None = None
+    outstation: str = ""
+    frames: tuple[int, int] | None = None
 
 
 class SessionError(Exception):
@@ -385,6 +390,7 @@ class Session:
         if request.kind == "octet_string":
             return await self._write_octet_string(request)
         builder = Master.command_builder(self._runner.master) if self._runner is not None else None
+        first = self._log.next_number
         try:
             if builder is None:
                 raise SessionError("not connected")
@@ -405,27 +411,43 @@ class Session:
                 select = builder.build_select()
                 result = await self._call("select-before-operate", lambda r: r.select_and_operate(select))
         except Exception as exc:
-            row = CommandResultRow(time.time(), request, (), _describe(exc))
+            row = CommandResultRow(time.time(), request, (), _describe(exc), self._outstation(), self._frames(first))
             self._on_command(row)
             raise
-        row = CommandResultRow(time.time(), request, self._point_results(result))
+        row = CommandResultRow(
+            time.time(), request, self._point_results(result), None, self._outstation(), self._frames(first)
+        )
         self._on_command(row)
         return row
 
     async def _write_octet_string(self, request: ControlRequest) -> CommandResultRow:
         index = request.index
         data = request.text.encode("ascii")
+        first = self._log.next_number
         try:
             await self._call(f"write g110v{len(data)} index {index}", lambda r: r.write_octet_string(index, data))
         except Exception as exc:
-            self._on_command(CommandResultRow(time.time(), request, (), _describe(exc)))
+            error_row = CommandResultRow(
+                time.time(), request, (), _describe(exc), self._outstation(), self._frames(first)
+            )
+            self._on_command(error_row)
             raise
-        row = CommandResultRow(time.time(), request, ((index, "SUCCESS", "SUCCESS"),))
+        row = CommandResultRow(
+            time.time(), request, ((index, "SUCCESS", "SUCCESS"),), None, self._outstation(), self._frames(first)
+        )
         self._on_command(row)
         # A WRITE response carries no value, so read back what the outstation stored.
         # A failed read-back does not undo the write; it is reported as its own error.
         await self.range_read(110, 0, index, index)
         return row
+
+    def _outstation(self) -> str:
+        settings = self._settings
+        return "" if settings is None else f"{settings.host}:{settings.port}/{settings.outstation_address}"
+
+    def _frames(self, first: int) -> tuple[int, int] | None:
+        after = self._log.next_number
+        return (first, after - 1) if after > first else None
 
     def set_scans(self, scans: Sequence[ScanSettings]) -> None:
         self._scheduler.set_scans(scans)

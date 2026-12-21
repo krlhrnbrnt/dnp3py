@@ -57,6 +57,11 @@ class FrameLog:
         self._subscribers: list[Callable[[LogEntry], None]] = []
 
     @property
+    def next_number(self) -> int:
+        """The number the next entry gets."""
+        return self._next
+
+    @property
     def last_rx_number(self) -> int | None:
         """Number of the latest received frame."""
         return self._last_rx
