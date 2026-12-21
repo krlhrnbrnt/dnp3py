@@ -1261,6 +1261,7 @@ function placeWriter() {
     if (state.writer?.host === "panel" && writerForm.parentElement !== $("other-writer")) {
       $("other-writer").append(writerForm);
     }
+    alignWriter();
     return;
   }
   const row = $("point-rows").querySelector(`tr[data-key="${CSS.escape(writerKey())}"]`);
@@ -1273,7 +1274,30 @@ function placeWriter() {
   cell.colSpan = $("points-table").tHead.rows[0].cells.length;
   if (writerForm.parentElement !== cell) cell.append(writerForm);
   if (row.nextElementSibling !== host) row.after(host);
+  alignWriter();
 }
+
+// Under the row's Write button, moved left only as far as the box needs to fit the table, with
+// its notch still pointing at the button.
+function alignWriter() {
+  const box = $("point-rows").querySelector("tr.writer-row");
+  const button = state.writer?.host === "row" ? box?.previousElementSibling?.querySelector("td.ops")?.querySelector("button")
+    : null;
+  if (!button) {
+    writerForm.style.marginLeft = "";
+    return;
+  }
+  const cell = box.firstElementChild;
+  const style = getComputedStyle(cell);
+  const start = cell.getBoundingClientRect().left + parseFloat(style.paddingLeft);
+  const width = cell.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  const at = button.getBoundingClientRect();
+  const margin = Math.max(0, Math.min(at.left - start, width - writerForm.offsetWidth));
+  writerForm.style.marginLeft = `${margin}px`;
+  writerForm.style.setProperty("--caret", `${at.left - start - margin + at.width / 2 - 6}px`);
+}
+
+new ResizeObserver(() => alignWriter()).observe($("points-table"));
 
 // The value or operation a control set, as a few words.
 function controlWhat(request) {
@@ -1340,6 +1364,7 @@ function renderWriter() {
   } else {
     outcome.replaceChildren();
   }
+  alignWriter();
 }
 
 $("writer-more").addEventListener("toggle", renderWriter);

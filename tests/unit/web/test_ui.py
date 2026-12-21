@@ -397,3 +397,14 @@ def test_a_press_that_starts_in_the_writer_does_not_close_it() -> None:
 
 def test_octet_text_starts_empty_for_each_point() -> None:
     assert '$("control-text").value = ""' in function_body(read("app.js"), "openWriter")
+
+
+def test_writer_lines_up_under_its_write_button() -> None:
+    script = read("app.js")
+    body = function_body(script, "alignWriter")
+    assert 'querySelector("td.ops")' in body and "marginLeft" in body and "--caret" in body
+    assert "alignWriter()" in function_body(script, "placeWriter")
+    assert "alignWriter()" in function_body(script, "renderWriter")
+    css = read("style.css")
+    assert re.search(r"\.writer \{[^}]*width: fit-content", css)
+    assert "var(--caret" in css
