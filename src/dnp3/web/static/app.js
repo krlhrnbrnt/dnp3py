@@ -562,7 +562,9 @@ const hasScaling = (point) => point && (point.scale_factor !== null || point.sca
 
 function scaled(row, point) {
   if (!row || !hasScaling(point) || typeof row.value !== "number") return "";
-  const value = row.value * (point.scale_factor ?? 1) + (point.scale_offset ?? 0);
+  // Scale the value as shown, so a 32-bit float's widening noise is not scaled up with it.
+  const shown = Number(formatValue(row.value, row.group, row.variation));
+  const value = shown * (point.scale_factor ?? 1) + (point.scale_offset ?? 0);
   // Trim binary floating point noise such as 0.30000000000000004.
   return String(Number(value.toPrecision(12)));
 }
