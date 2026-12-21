@@ -408,3 +408,14 @@ def test_writer_lines_up_under_its_write_button() -> None:
     css = read("style.css")
     assert re.search(r"\.writer \{[^}]*width: fit-content", css)
     assert "var(--caret" in css
+
+
+def test_analog_variation_defaults_to_automatic() -> None:
+    index = read("index.html")
+    select = index[index.index('<select id="control-variation">') :]
+    select = select[: select.index("</select>")]
+    assert re.search(r'<option value="auto" selected>Automatic</option>', select)
+    assert 'id="analog-auto"' in index
+    script = read("app.js")
+    assert "autoVariation(" in script
+    assert "analogVariation()" in script

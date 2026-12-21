@@ -228,7 +228,11 @@ connected to went; hover it for the command, mode and result.
   before operate"; its "Send" sends the operation picked there.
 - An analog output gets a value box, filled in with the point's current value,
   and "Send". "More options" holds the variation it is sent as and "Select
-  before operate".
+  before operate". The variation is "Automatic" unless you pick one: a whole
+  number that fits a 32-bit integer goes as a 32-bit integer, a value typed
+  with a decimal point or exponent (4.6, 4.0, 1e3) or too large for 32 bits as
+  a 32-bit float, and one too large for that as a 64-bit float. The box shows
+  which, such as "as 32-bit float", next to the value.
 - An octet string gets a text box and "Write".
 
 Enter sends what the box shows. Below the fields the box shows "Running…" while

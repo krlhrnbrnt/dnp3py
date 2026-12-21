@@ -3,7 +3,7 @@
 // the outstation is inserted as text, never as markup.
 
 import {
-  controlFailed, controlKey, initialValue, lastControls, outcomeText, outstationLabel, pointStatus, quickMode, quickOperations,
+  autoVariation, controlFailed, controlKey, initialValue, lastControls, outcomeText, outstationLabel, pointStatus, quickMode, quickOperations,
   rememberOperation,
 } from "./controls.js";
 import { analyse, niceTicks, trendable } from "./trend.js";
@@ -1231,6 +1231,7 @@ function openWriter(type, index, host) {
   state.writer = { type, index, host };
   if (type === "analog_output") $("control-value").value = initialValue(state.points.get(writerKey()));
   $("control-text").value = "";
+  renderAnalogAuto();
   $("writer-more").open = false;
   writerForm.hidden = false;
   renderWriter();
@@ -1369,6 +1370,21 @@ function renderWriter() {
 
 $("writer-more").addEventListener("toggle", renderWriter);
 
+// The variation picked under More options, or the one the typed value calls for.
+function analogVariation() {
+  const picked = $("control-variation").value;
+  return picked === "auto" ? autoVariation($("control-value").value) : Number(picked);
+}
+
+function renderAnalogAuto() {
+  const text = $("control-value").value;
+  const auto = $("control-variation").value === "auto" && text !== "";
+  $("analog-auto").textContent = auto ? `as ${VARIATION_LABELS[autoVariation(text)]}` : "";
+}
+
+$("control-value").addEventListener("input", renderAnalogAuto);
+$("control-variation").addEventListener("change", renderAnalogAuto);
+
 // Any index, reported or not, as the table only lists outputs the outstation or the profile names.
 $("other-point").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -1447,7 +1463,7 @@ writerForm.addEventListener("submit", (event) => {
   } else if (kind === "octet_string") {
     message.text = $("control-text").value;
   } else {
-    Object.assign(message, { value: Number($("control-value").value), variation: Number($("control-variation").value) });
+    Object.assign(message, { value: Number($("control-value").value), variation: analogVariation() });
   }
   const code = { crob: message.code, analog: "set", octet_string: "write" }[kind];
   const what = kind === "crob" ? OPERATION_LABELS[code] : code;

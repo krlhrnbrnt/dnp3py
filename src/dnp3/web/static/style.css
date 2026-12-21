@@ -435,6 +435,7 @@ tr.flash { animation: flash 1.2s ease-out; }
 .writer .check { padding-top: 4px; padding-bottom: 4px; }
 .writer .text-field { width: 22em; }
 .writer-quick { display: flex; gap: 6px; }
+.analog-auto { align-self: center; color: var(--muted); font-size: 12px; }
 .writer-more > summary { cursor: pointer; color: var(--muted); font-size: 12px; }
 .writer-more[open] > summary { margin-bottom: 6px; }
 .writer-outcome { font-size: 12px; color: var(--muted); min-height: 1.4em; }

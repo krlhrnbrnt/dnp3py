@@ -223,6 +223,7 @@
             <div id="writer-quick" class="writer-quick"></div>
             <div id="analog-main" class="fields-group">
               <label class="field">Value <input id="control-value" type="number" step="any" value="0" required class="num6"></label>
+              <span id="analog-auto" class="analog-auto"></span>
             </div>
             <div id="octet-fields" class="fields-group">
               <label class="field">Text <input id="control-text" type="text" required maxlength="255" pattern="[ -~]+" title="1 to 255 printable ASCII characters" class="text-field"></label>
@@ -250,6 +251,7 @@
               <div id="analog-fields" class="fields-group">
                 <label class="field">Sent as
                   <select id="control-variation">
+                    <option value="auto" selected>Automatic</option>
                     <option value="1">32-bit integer</option>
                     <option value="2">16-bit integer</option>
                     <option value="3">32-bit float</option>

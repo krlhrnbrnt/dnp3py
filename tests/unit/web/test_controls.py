@@ -109,3 +109,22 @@ def test_analog_prefill_is_the_numeric_value_else_zero(row: Any, value: float) -
 
 def test_analog_prefill_shows_a_single_float_as_the_table_does() -> None:
     assert call("initialValue", {"value": 12.300000190734863, "group": 40, "variation": 3}) == 12.3
+
+
+@pytest.mark.parametrize(
+    "text, variation",
+    [
+        ("4", 1),
+        ("-12", 1),
+        ("2147483647", 1),
+        ("-2147483648", 1),
+        ("2147483648", 3),
+        ("4.6", 3),
+        ("4.0", 3),
+        ("1e3", 3),
+        ("-0.5", 3),
+        ("1e39", 4),
+    ],
+)
+def test_automatic_variation_follows_what_was_typed(text: str, variation: int) -> None:
+    assert call("autoVariation", text) == variation

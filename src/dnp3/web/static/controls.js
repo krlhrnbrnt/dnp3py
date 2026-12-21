@@ -71,3 +71,14 @@ export function initialValue(row) {
   if (typeof value !== "number" || !Number.isFinite(value)) return 0;
   return Number(formatValue(value, row.group, row.variation));
 }
+
+const FLOAT32_MAX = 3.4028234663852886e38;
+
+// The group 41 variation a typed value goes as: a whole number that fits a 32-bit integer (v1),
+// else a 32-bit float (v3), else a 64-bit float (v4). A decimal point or exponent asks for a
+// float even when the value is whole. These are the variations outstations most often accept.
+export function autoVariation(text) {
+  const value = Number(text);
+  if (/^-?\d+$/.test(text.trim()) && value >= -(2 ** 31) && value <= 2 ** 31 - 1) return 1;
+  return Math.abs(value) <= FLOAT32_MAX ? 3 : 4;
+}
