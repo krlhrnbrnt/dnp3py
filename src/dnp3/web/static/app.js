@@ -2,7 +2,10 @@
 // renders what it sends and sends user actions back. Everything that came from
 // the outstation is inserted as text, never as markup.
 
-import { controlKey, lastControls, outstationLabel, quickMode, quickOperations, rememberOperation } from "./controls.js";
+import {
+  controlFailed, controlKey, initialValue, lastControls, outcomeText, outstationLabel, pointStatus, quickMode, quickOperations,
+  rememberOperation,
+} from "./controls.js";
 import { analyse, niceTicks, trendable } from "./trend.js";
 import { badFlag, formatValue, frameGaps, gapText, pointShown } from "./view.js";
 
@@ -1312,9 +1315,6 @@ $("control-form").addEventListener("submit", (event) => {
 });
 
 // -- Control log -------------------------------------------------------------
-
-const controlFailed = (result) => Boolean(result.error) || result.points.some((p) => p.status !== "SUCCESS");
-const pointStatus = (p) => (p.status === "SUCCESS" ? "success" : `${p.state} ${p.status}`);
 
 function commandText(request) {
   if (request.kind === "crob") {

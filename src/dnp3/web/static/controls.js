@@ -52,3 +52,18 @@ export function quickMode(point, sboChecked) {
   if (modes.length === 1) return modes[0];
   return sboChecked ? "sbo" : "direct";
 }
+
+export const controlFailed = (result) => Boolean(result.error) || result.points.some((p) => p.status !== "SUCCESS");
+export const pointStatus = (p) => (p.status === "SUCCESS" ? "success" : `${p.state} ${p.status}`);
+
+// The status of the operated point: a control can answer for other points too.
+export function outcomeText(result) {
+  if (result.error) return result.error;
+  const status = result.points.find((p) => p.index === result.request.index);
+  return status ? pointStatus(status) : "";
+}
+
+export function initialValue(row) {
+  const value = row?.value;
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}

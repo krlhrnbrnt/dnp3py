@@ -86,3 +86,22 @@ def test_keys_and_labels() -> None:
     assert call("controlKey", {"kind": "crob", "index": 1}) == "binary_output:1"
     assert call("controlKey", {"kind": "octet_string", "index": 0}) == "octet_string:0"
     assert call("outstationLabel", {"host": "h", "port": 20000, "outstation_address": 10}) == "h:20000/10"
+
+
+def test_outcome_is_the_error_or_the_operated_points_status() -> None:
+    req = {"kind": "crob", "index": 3}
+    assert call("outcomeText", {"request": req, "error": "timeout", "points": []}) == "timeout"
+    ok = {"request": req, "error": None, "points": [{"index": 3, "state": "OPERATE", "status": "SUCCESS"}]}
+    assert call("outcomeText", ok) == "success"
+    bad = {"request": req, "error": None, "points": [{"index": 3, "state": "SELECT", "status": "NOT_SUPPORTED"}]}
+    assert call("outcomeText", bad) == "SELECT NOT_SUPPORTED"
+    assert call("outcomeText", {"request": req, "error": None, "points": []}) == ""
+    assert call("controlFailed", bad) is True and call("controlFailed", ok) is False
+
+
+@pytest.mark.parametrize(
+    "row, value",
+    [(None, 0), ({"value": 12.5}, 12.5), ({"value": -3}, -3), ({"value": "x"}, 0), ({"value": True}, 0)],
+)
+def test_analog_prefill_is_the_numeric_value_else_zero(row: Any, value: float) -> None:
+    assert call("initialValue", row) == value
