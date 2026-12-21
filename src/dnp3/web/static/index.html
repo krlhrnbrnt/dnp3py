@@ -201,54 +201,68 @@
       <button type="button" id="panel-toggle" class="quiet panel-toggle" aria-expanded="true" aria-controls="log-panes history-body control-body" aria-label="Toggle panel" title="Collapse or expand the panel"><span class="chev" aria-hidden="true"></span></button>
     </div>
     <div id="control-body" class="panel-body control-body" role="tabpanel" aria-labelledby="tab-control" hidden>
-      <form id="writer" class="writer" autocomplete="off" hidden>
-        <div class="writer-head">
-          <span id="writer-title" class="writer-title"></span>
-          <button type="button" id="writer-close" class="quiet small writer-close" aria-label="Close">&times;</button>
-        </div>
-        <div class="writer-fields">
-          <div id="writer-quick" class="writer-quick"></div>
-          <div id="analog-main" class="fields-group">
-            <label class="field">Value <input id="control-value" type="number" step="any" value="0" required class="num6"></label>
-          </div>
-          <div id="octet-fields" class="fields-group">
-            <label class="field">Text <input id="control-text" type="text" required maxlength="255" pattern="[ -~]+" title="1 to 255 printable ASCII characters" class="text-field"></label>
-          </div>
-          <button id="control-send" type="submit" class="primary">Send</button>
-        </div>
-        <details id="writer-more" class="writer-more">
-          <summary>More options</summary>
-          <div class="writer-fields">
-            <div id="crob-fields" class="fields-group">
-              <label class="field">Operation
-                <select id="control-code">
-                  <option value="latch_on">Latch on</option>
-                  <option value="latch_off">Latch off</option>
-                  <option value="pulse_on">Pulse on</option>
-                  <option value="pulse_off">Pulse off</option>
-                  <option value="trip">Trip</option>
-                  <option value="close">Close</option>
-                </select>
-              </label>
-              <label class="field">On, ms <input id="control-on-time" type="number" min="0" max="4294967295" value="1000" class="num6"></label>
-              <label class="field">Off, ms <input id="control-off-time" type="number" min="0" max="4294967295" value="1000" class="num6"></label>
-              <label class="field">Count <input id="control-count" type="number" min="0" max="255" value="1" class="num3"></label>
-            </div>
-            <div id="analog-fields" class="fields-group">
-              <label class="field">Sent as
-                <select id="control-variation">
-                  <option value="1">32-bit integer</option>
-                  <option value="2">16-bit integer</option>
-                  <option value="3">32-bit float</option>
-                  <option value="4">64-bit float</option>
-                </select>
-              </label>
-            </div>
-            <label id="control-mode" class="check"><input type="checkbox" id="control-sbo" checked> Select before operate</label>
-          </div>
-        </details>
-        <div id="writer-outcome" class="writer-outcome" role="status" aria-live="polite"></div>
+      <form id="other-point" class="other-point" autocomplete="off">
+        <span class="sec">Write to another point</span>
+        <label class="field">Type
+          <select id="other-type">
+            <option value="binary_output">Binary out</option>
+            <option value="analog_output">Analog out</option>
+            <option value="octet_string">Octet string</option>
+          </select>
+        </label>
+        <label class="field">Index <input id="other-index" type="number" min="0" max="65535" value="0" required class="num5"></label>
+        <button type="submit">Open</button>
       </form>
+      <div id="other-writer" class="other-writer">
+        <form id="writer" class="writer" autocomplete="off" hidden>
+          <div class="writer-head">
+            <span id="writer-title" class="writer-title"></span>
+            <button type="button" id="writer-close" class="quiet small writer-close" aria-label="Close">&times;</button>
+          </div>
+          <div class="writer-fields">
+            <div id="writer-quick" class="writer-quick"></div>
+            <div id="analog-main" class="fields-group">
+              <label class="field">Value <input id="control-value" type="number" step="any" value="0" required class="num6"></label>
+            </div>
+            <div id="octet-fields" class="fields-group">
+              <label class="field">Text <input id="control-text" type="text" required maxlength="255" pattern="[ -~]+" title="1 to 255 printable ASCII characters" class="text-field"></label>
+            </div>
+            <button id="control-send" type="submit" class="primary">Send</button>
+          </div>
+          <details id="writer-more" class="writer-more">
+            <summary>More options</summary>
+            <div class="writer-fields">
+              <div id="crob-fields" class="fields-group">
+                <label class="field">Operation
+                  <select id="control-code">
+                    <option value="latch_on">Latch on</option>
+                    <option value="latch_off">Latch off</option>
+                    <option value="pulse_on">Pulse on</option>
+                    <option value="pulse_off">Pulse off</option>
+                    <option value="trip">Trip</option>
+                    <option value="close">Close</option>
+                  </select>
+                </label>
+                <label class="field">On, ms <input id="control-on-time" type="number" min="0" max="4294967295" value="1000" class="num6"></label>
+                <label class="field">Off, ms <input id="control-off-time" type="number" min="0" max="4294967295" value="1000" class="num6"></label>
+                <label class="field">Count <input id="control-count" type="number" min="0" max="255" value="1" class="num3"></label>
+              </div>
+              <div id="analog-fields" class="fields-group">
+                <label class="field">Sent as
+                  <select id="control-variation">
+                    <option value="1">32-bit integer</option>
+                    <option value="2">16-bit integer</option>
+                    <option value="3">32-bit float</option>
+                    <option value="4">64-bit float</option>
+                  </select>
+                </label>
+              </div>
+              <label id="control-mode" class="check"><input type="checkbox" id="control-sbo" checked> Select before operate</label>
+            </div>
+          </details>
+          <div id="writer-outcome" class="writer-outcome" role="status" aria-live="polite"></div>
+        </form>
+      </div>
       <div class="scroll">
         <table class="grid data control-table">
           <thead><tr><th>Sent</th><th>Point</th><th>Command</th><th>Mode</th><th>Result</th><th>Frames</th></tr></thead>

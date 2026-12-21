@@ -408,7 +408,12 @@ tr.flash { animation: flash 1.2s ease-out; }
 .control-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .control-body .scroll { flex: 1; }
 
-/* The writer box, under an output's row. */
+/* Write to another point, and the writer box it opens. */
+.other-point { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; padding: 8px 10px; border-bottom: 1px solid var(--hairline); }
+.other-point .sec { align-self: center; }
+.other-writer .writer:not([hidden]) { margin: 8px 10px; }
+
+/* The writer box, under an output's row or in the Control tab. */
 .grid tbody tr.writer-row, .grid tbody tr.writer-row:hover { background: none; cursor: default; }
 .grid.data tbody tr.writer-row > td { padding: 2px 10px 8px; white-space: normal; font: 13px/1.4 var(--sans); }
 .writer {

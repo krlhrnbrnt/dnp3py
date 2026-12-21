@@ -932,7 +932,7 @@ function renderHistory() {
   const label = POINT_TABS.find(([type]) => type === history.type)[1];
   const point = state.profile.get(history.key);
   $("history-title").textContent = `${label} ${history.index}${point ? ` ${point.name}` : ""}`;
-  $("history-count").textContent = history.rows.length ? `${history.rows.length} reports` : "";
+  $("history-count").textContent = history.rows.length ? `${history.rows.length} reports of this point` : "";
   $("history-csv").href = `/download/history.csv?type=${encodeURIComponent(history.type)}&index=${history.index}`;
   const canTrend = trendable(history.type);
   const trend = canTrend && state.historyView === "trend";
@@ -1239,16 +1239,20 @@ function closeWriter() {
   const hadFocus = $("writer").contains(document.activeElement);
   state.writer = null;
   $("writer").hidden = true;
-  $("control-body").append($("writer"));
+  $("other-writer").append($("writer"));
   $("point-rows").querySelector("tr.writer-row")?.remove();
   if (hadFocus && host === "row") $("point-rows").querySelector(`tr[data-key="${CSS.escape(k)}"] button.write`)?.focus();
 }
 
-// Under its row; a row no longer shown (another tab, filtered out) closes the writer.
+// Under its row, or at the top of the Control tab for a point picked by index there. A row no
+// longer shown (another tab, filtered out) closes the writer.
 function placeWriter() {
   const box = $("point-rows").querySelector("tr.writer-row");
   if (state.writer?.host !== "row") {
     box?.remove();
+    if (state.writer?.host === "panel" && $("writer").parentElement !== $("other-writer")) {
+      $("other-writer").append($("writer"));
+    }
     return;
   }
   const row = $("point-rows").querySelector(`tr[data-key="${CSS.escape(writerKey())}"]`);
@@ -1328,6 +1332,12 @@ function renderWriter() {
 }
 
 $("writer-more").addEventListener("toggle", renderWriter);
+
+// Any index, reported or not, as the table only lists outputs the outstation or the profile names.
+$("other-point").addEventListener("submit", (event) => {
+  event.preventDefault();
+  openWriter($("other-type").value, Number($("other-index").value), "panel");
+});
 $("writer-close").addEventListener("click", closeWriter);
 
 // A click anywhere but the writer or a Write button closes a writer opened from a row. The path is

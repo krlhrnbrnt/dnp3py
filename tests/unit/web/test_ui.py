@@ -297,7 +297,7 @@ def test_frame_numbers_open_the_frames_tab() -> None:
 def test_control_form_and_log_sit_in_the_control_tab() -> None:
     index = read("index.html")
     panel = index[index.index('id="panel"') :]
-    for element_id in ("tab-control", "control-body", "writer", "control-rows", "control-empty", "control-clear"):
+    for element_id in ("tab-control", "control-body", "other-point", "other-writer", "control-rows", "control-clear"):
         assert f'id="{element_id}"' in panel, element_id
     assert 'class="control"' not in index and 'id="command-results"' not in index
     script = read("app.js")
@@ -355,3 +355,17 @@ def test_writer_closes_on_escape_outside_click_and_lost_row() -> None:
 def test_writer_shows_running_then_the_newest_result() -> None:
     body = function_body(read("app.js"), "renderWriter")
     assert "writerPending(" in body and "outcomeText(" in body and "frameRange(" in body
+
+
+def test_another_point_opens_the_writer_in_the_control_tab() -> None:
+    index = read("index.html")
+    body = index[index.index('id="control-body"') : index.index('id="history-body"')]
+    assert body.index('id="other-point"') < body.index('id="other-writer"') < body.index('id="control-rows"')
+    assert re.search(r'id="other-index"[^>]*max="65535"', body)
+    assert "Write to another point" in body
+    script = read("app.js")
+    assert "openWriter(" in script and '"panel"' in script
+
+
+def test_history_count_names_what_it_counts() -> None:
+    assert "reports of this point" in function_body(read("app.js"), "renderHistory")
