@@ -475,3 +475,5 @@ button.primary.done-ok::after, button.primary.done-failed::after { color: inheri
 .activity { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 22em; }
 .activity.ok { color: var(--ok); }
 .activity.failed { color: var(--error); font-weight: 600; }
+.control-point { align-self: center; color: var(--muted); max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.control-point.extra { color: var(--error); font-style: italic; }

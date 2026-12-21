@@ -829,6 +829,7 @@ function renderProfile(profile) {
   $("profile-clear").hidden = !profile;
   $("profile-load").textContent = profile ? "Change profile" : "Load profile";
   renderPointFilter();
+  renderControlPoint();
   renderTabs();
   renderPoints();
 }
@@ -1198,8 +1199,8 @@ function pickPoint(row) {
 
 function setControlTarget(type, index) {
   $("control-form").querySelector(`input[name="kind"][value="${CONTROL_KINDS[type]}"]`).checked = true;
-  showControlFields();
   $("control-index").value = index;
+  showControlFields();
 }
 
 const FIRST_FIELDS = { binary_output: "control-code", analog_output: "control-value", octet_string: "control-text" };
@@ -1250,7 +1251,21 @@ function quickSend(index, code) {
   if (sent) noteOperation(index, code);
 }
 
+// The profile's name for the point the form will operate, so a typed index can be checked.
+function renderControlPoint() {
+  const kind = $("control-form").querySelector('input[name="kind"]:checked').value;
+  const type = Object.keys(CONTROL_KINDS).find((t) => CONTROL_KINDS[t] === kind);
+  const point = state.profile.get(`${type}:${$("control-index").value}`);
+  const note = $("control-point");
+  note.textContent = point ? point.name : state.profileLoaded ? "not in profile" : "";
+  note.title = point ? point.description || "" : "";
+  note.classList.toggle("extra", state.profileLoaded && !point);
+}
+
+$("control-index").addEventListener("input", renderControlPoint);
+
 function showControlFields() {
+  renderControlPoint();
   const kind = $("control-form").querySelector('input[name="kind"]:checked').value;
   // Disabled, not just hidden: browsers still validate hidden fields, so an invalid
   // value left in another kind's field would block the send without showing why.
