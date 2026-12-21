@@ -369,3 +369,11 @@ def test_another_point_opens_the_writer_in_the_control_tab() -> None:
 
 def test_history_count_names_what_it_counts() -> None:
     assert "reports of this point" in function_body(read("app.js"), "renderHistory")
+
+
+def test_writer_form_is_held_not_looked_up() -> None:
+    # Clearing the table while the writer sits under a row detaches the form, and a detached form
+    # can no longer be found by id: the script keeps the one reference it took at load.
+    script = read("app.js")
+    assert script.count('$("writer")') == 1
+    assert 'const writerForm = $("writer");' in script

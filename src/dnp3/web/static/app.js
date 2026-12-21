@@ -28,6 +28,9 @@ const KIND_LABELS = { crob: "BO", analog: "AO", octet_string: "OS" };
 const optionLabels = (select) => Object.fromEntries([...select.options].map((option) => [option.value, option.textContent]));
 const OPERATION_LABELS = optionLabels($("control-code"));
 const VARIATION_LABELS = optionLabels($("control-variation"));
+// The writer form moves between hosts, and clearing the points table can detach it with its row,
+// where an id lookup no longer finds it.
+const writerForm = $("writer");
 const SCAN_KINDS = [
   ["integrity", "Integrity"],
   ["class1", "Class 1"],
@@ -1224,7 +1227,7 @@ function openWriter(type, index, host) {
   state.writer = { type, index, host };
   if (type === "analog_output") $("control-value").value = initialValue(state.points.get(writerKey()));
   $("writer-more").open = false;
-  $("writer").hidden = false;
+  writerForm.hidden = false;
   renderWriter();
   placeWriter();
   if (!state.writer) return;
@@ -1236,10 +1239,10 @@ function closeWriter() {
   if (!state.writer) return;
   const { host } = state.writer;
   const k = writerKey();
-  const hadFocus = $("writer").contains(document.activeElement);
+  const hadFocus = writerForm.contains(document.activeElement);
   state.writer = null;
-  $("writer").hidden = true;
-  $("other-writer").append($("writer"));
+  writerForm.hidden = true;
+  $("other-writer").append(writerForm);
   $("point-rows").querySelector("tr.writer-row")?.remove();
   if (hadFocus && host === "row") $("point-rows").querySelector(`tr[data-key="${CSS.escape(k)}"] button.write`)?.focus();
 }
@@ -1250,8 +1253,8 @@ function placeWriter() {
   const box = $("point-rows").querySelector("tr.writer-row");
   if (state.writer?.host !== "row") {
     box?.remove();
-    if (state.writer?.host === "panel" && $("writer").parentElement !== $("other-writer")) {
-      $("other-writer").append($("writer"));
+    if (state.writer?.host === "panel" && writerForm.parentElement !== $("other-writer")) {
+      $("other-writer").append(writerForm);
     }
     return;
   }
@@ -1263,7 +1266,7 @@ function placeWriter() {
   const host = box ?? h("tr", { class: "writer-row" }, h("td", {}));
   const cell = host.firstElementChild;
   cell.colSpan = $("points-table").tHead.rows[0].cells.length;
-  if ($("writer").parentElement !== cell) cell.append($("writer"));
+  if (writerForm.parentElement !== cell) cell.append(writerForm);
   if (row.nextElementSibling !== host) row.after(host);
 }
 
@@ -1325,7 +1328,7 @@ function renderWriter() {
     const failed = controlFailed(result);
     outcome.replaceChildren(
       h("span", { class: failed ? "failed" : "ok" }, `${failed ? "✗" : "✓"} ${controlWhat(result.request)} · ${outcomeText(result)}`),
-      ` at ${clock(result.time, false)}`, result.frames ? [", frames ", frameRange(result.frames)] : "");
+      ` at ${clock(result.time, false)}`, h("span", {}, result.frames ? [", frames ", frameRange(result.frames)] : ""));
   } else {
     outcome.replaceChildren();
   }
@@ -1387,7 +1390,7 @@ function quickSend(index, code) {
   if (sent) noteOperation(index, code);
 }
 
-$("writer").addEventListener("submit", (event) => {
+writerForm.addEventListener("submit", (event) => {
   event.preventDefault();
   if (!state.writer) return;
   const { type, index } = state.writer;
