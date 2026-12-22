@@ -29,6 +29,18 @@ export function lastControls(controls, outstation) {
   return last;
 }
 
+// A point's reports and the controls sent to it at this outstation, oldest first. A control
+// recorded at the same time as a report goes first, since the report is what it caused.
+export function pointTimeline(reports, controls, key, outstation) {
+  const entries = [
+    ...controls
+      .filter((result) => result.outstation === outstation && controlKey(result.request) === key)
+      .map((result) => ({ kind: "command", time: result.time, result })),
+    ...reports.map((row) => ({ kind: "report", time: row.received, row })),
+  ];
+  return entries.sort((a, b) => a.time - b.time);
+}
+
 export function rememberOperation(recent, code) {
   return [code, ...recent.filter((other) => other !== code)].slice(0, 2);
 }

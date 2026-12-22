@@ -128,3 +128,30 @@ def test_analog_prefill_shows_a_single_float_as_the_table_does() -> None:
 )
 def test_automatic_variation_follows_what_was_typed(text: str, variation: int) -> None:
     assert call("autoVariation", text) == variation
+
+
+def report(received: float, frame: int) -> dict[str, Any]:
+    return {"received": received, "frame": frame}
+
+
+def test_point_timeline_merges_this_points_commands_by_time() -> None:
+    reports = [report(1, 10), report(4, 40)]
+    controls = [
+        result(3, "crob", 2, "a:1/1"),
+        result(2, "crob", 1, "a:1/1"),
+        result(2, "crob", 2, "b:1/1"),
+        result(2, "analog", 2, "a:1/1"),
+    ]
+    timeline = call("pointTimeline", reports, controls, "binary_output:2", "a:1/1")
+    assert [(entry["kind"], entry["time"]) for entry in timeline] == [("report", 1), ("command", 3), ("report", 4)]
+    assert timeline[0]["row"] == reports[0] and timeline[1]["result"] == controls[0]
+
+
+def test_point_timeline_puts_a_command_before_a_report_at_the_same_time() -> None:
+    timeline = call("pointTimeline", [report(5, 50)], [result(5, "analog", 0, "a:1/1")], "analog_output:0", "a:1/1")
+    assert [entry["kind"] for entry in timeline] == ["command", "report"]
+
+
+def test_point_timeline_of_an_input_is_its_reports() -> None:
+    timeline = call("pointTimeline", [report(1, 10)], [result(2, "crob", 0, "a:1/1")], "binary_input:0", "a:1/1")
+    assert [entry["kind"] for entry in timeline] == ["report"]

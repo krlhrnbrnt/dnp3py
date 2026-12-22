@@ -108,8 +108,8 @@ are skipped. Changes apply at once and are saved with the connection settings.
 
 **Points.** One tab per point type, filled from whatever the outstation
 reports. A row flashes when its value or flags change. Clicking a row selects
-the frame that last carried it and opens the point's history in the History tab
-of the bottom panel (see below). With the table focused, the up and down arrow
+the frame that last carried it and opens the point in the Point tab of the
+bottom panel (see below). With the table focused, the up and down arrow
 keys move to the previous or next row and act as a click on it.
 An octet string made only of printable ASCII
 shows as quoted text, such as `"MyStation"`; any other shows as hex. A value
@@ -133,37 +133,43 @@ The last two need a loaded profile. While a filter is on, the list is
 highlighted and each tab counts the points it keeps. The page remembers the
 filter.
 
-**Bottom panel.** Under the points sits one panel with three tabs: Frames, History
-and Control. The tab buttons are on the left of its header, followed by the
-tools of the tab showing; the arrow at the far right collapses the panel to its
-header row and expands it again. Drag the bar between the points and the panel
+**Bottom panel.** Under the points sits one panel with three tabs, always in
+the same order: Point, Frames and Commands. Under the tab row, a bar holds the
+tools of the tab showing; the arrow at the far right of the tab row collapses
+the panel to that row and expands it again. Drag the bar between the points and the panel
 to resize it, or focus the bar and press the up and down arrow keys. The panel
 starts at 40% of the window height, and the points take the rest. The panel
 keeps one height for all three tabs. The page remembers the tab, whether the
 panel is collapsed and the history view (table or trend), so they are the same
 after a reload.
 
-Picking a point opens its history and switches to the History tab. If the
-Control tab is showing, it stays there and only the history changes, so you can
-pick several points in a row and watch the log. If the panel is collapsed,
-picking a point leaves it collapsed, so stepping through points with the arrow
-keys does not keep opening it. Clicking a tab or a frame number expands it. The History tab shows only while a point is
-picked and is named after it, such as `History · Binary out 0 Breaker 52A`. Its × closes
-the history and returns to Frames, and so does Delete while the tab has focus.
+Picking a point opens it and switches to the Point tab. If the Commands tab is
+showing, it stays there and only the point changes, so you can pick several
+points in a row and watch the log. If the panel is collapsed, picking a point
+leaves it collapsed, so stepping through points with the arrow keys does not
+keep opening it. Clicking a tab or a frame number expands it. While a point is
+open, the Point tab carries its short name, such as `BO 0`. The × at the end of
+the tab's bar closes the point, and so does Delete while the tab has focus.
 Frames keep arriving while another tab is showing; returning to Frames shows
 the newest, unless the log is paused.
 
-**Point history.** Every report of the selected point, newest first: when
+**Point tab.** The bar names the open point in full: its type and index, its
+profile name and its latest value with units, state name and flags. A long
+name wraps rather than being cut. Below it is every report of the point, newest first: when
 the master received it, value, flags, the event time the outstation stamped on
 it, whether it came from a static read, an event read or an unsolicited
 response, the object it arrived in, and the frame number. Clicking a report
 selects its frame in the Frames tab. "CSV" downloads the history, with times in UTC.
-The tab's tools count the reports held, such as "12 reports of this point".
+For an output, each control sent to it at the outstation you are connected to
+sits among the reports, shaded: when it was sent, the command, the mode, the
+outstation's status (red on failure) and links to its frames, so the status the
+point reported back follows the command that caused it. The bar counts what the
+table holds, such as "12 reports, 2 commands".
 The server keeps the latest 1000 reports of each point; Connect starts the
 history afresh, an automatic reconnect keeps it.
 
-**Trend.** For analog and counter points, "Trend" in the History tab's tools plots
-the same reports over time. The value steps from report to report, since it
+**Trend.** For analog and counter points, "Trend" in the Point tab's bar plots
+the same reports over time; it leaves the controls out. The value steps from report to report, since it
 holds until the next one. Events (including unsolicited ones) are filled dots,
 static reads hollow dots. A report sits at the event time the outstation
 stamped on it, or at the time the master received it when it has none.
@@ -212,7 +218,8 @@ group 41 variations. Select-before-operate or direct operate. An octet string
 (group 110) is set with a WRITE of printable ASCII text, 1 to 255 characters;
 the WRITE response carries no value, so the point is then read back and the
 table shows what the outstation stored. Controls can be sent from a point's row
-or from the Control tab, and both are listed in the Control tab's log. The
+or from "Write to index" above the points, and both are listed in the Commands
+tab's log and among the point's reports. The
 buttons are disabled while the link is not online.
 
 *From the row.* The Binary outputs, Analog outputs and Octet strings tabs have
@@ -258,9 +265,10 @@ and direct operate for the point, and "Select before operate" is then hidden;
 otherwise it follows that box. A point the profile does not describe
 is controlled the same way, with the latest operations and that box's mode.
 
-*Control tab.* "Write to another point" takes an output type and any index,
-reported or not, and opens the same box at the top of the tab. Below it
-is the log of every control sent, newest first: time, point, command, mode,
+*Write to index.* The "Write to index" menu next to the point search takes an
+output type and any index, reported or not, and opens the same box in the menu.
+
+*Commands tab.* The log of every control sent, newest first: time, point, command, mode,
 result and the frames involved. The result is the outstation's status code for
 each point, or the error when nothing was sent or answered; failures are shown
 in red. Frame numbers in the log open that frame in the Frames tab. For an
@@ -270,7 +278,7 @@ logged while a control ran can include another request's, such as a scan.
 The server keeps the latest 200 controls, for every outstation, until it
 restarts, so the log survives a page reload and is the same in every open
 browser. Entries for another outstation than the one configured show
-"@ host:port/address" after the point. "Clear" in the panel header empties the
+"@ host:port/address" after the point. "Clear" in the tab's bar empties the
 log for everyone and removes the ✓ and ✗ marks.
 
 **Frame log.** The Frames tab shows every frame sent and received, plus link

@@ -207,7 +207,7 @@ def test_restarts_ask_for_confirmation_and_notices_show() -> None:
 def test_point_history_panel() -> None:
     index = read("index.html")
     history = index[index.index('id="panel"') :]
-    for element_id in ("history-title", "history-rows", "history-csv", "history-close", "history-empty"):
+    for element_id in ("point-name", "history-rows", "history-csv", "point-close", "history-empty"):
         assert f'id="{element_id}"' in history, element_id
     script = read("app.js")
     assert 'case "history"' in script and 'type: "history"' in script
@@ -264,14 +264,22 @@ def test_arrow_keys_move_through_the_points() -> None:
     assert '"ArrowDown"' in handler and '"ArrowUp"' in handler and "preventDefault" in handler
 
 
-def test_one_panel_holds_frames_and_history() -> None:
+def test_one_panel_holds_point_frames_and_commands() -> None:
     index = read("index.html")
     workspace = index[index.index('<main id="workspace"') :]
     order = [workspace.index(m) for m in ('id="upper"', 'id="divider"', 'id="panel"')]
     assert order == sorted(order)
     assert 'id="history-divider"' not in index and 'id="log-toggle"' not in index
     panel = workspace[workspace.index('id="panel"') :]
-    for element_id in ("panel-tabs", "tab-frames", "tab-history", "panel-toggle", "log-panes", "history-body"):
+    for element_id in (
+        "panel-tabs",
+        "tab-point",
+        "tab-frames",
+        "tab-commands",
+        "panel-toggle",
+        "log-panes",
+        "history-body",
+    ):
         assert f'id="{element_id}"' in panel, element_id
     script = read("app.js")
     assert 'resizer($("divider"), $("panel")' in script
@@ -280,9 +288,53 @@ def test_one_panel_holds_frames_and_history() -> None:
     assert re.search(r"\.upper \{[^}]*flex: 1", read("style.css"))
 
 
-def test_picking_a_point_neither_expands_the_panel_nor_leaves_control() -> None:
+def test_panel_tabs_stay_in_one_order() -> None:
+    # Tabs that come and go move the others; Point is always there and stays first.
+    index = read("index.html")
+    tabs = index[index.index('<nav id="panel-tabs"') :]
+    tabs = tabs[: tabs.index("</nav>")]
+    assert re.findall(r'id="tab-(\w+)"', tabs) == ["point", "frames", "commands"]
+    assert not re.search(r'role="tab"[^>]* hidden', tabs)
+    assert '$("tab-point").hidden' not in read("app.js")
+
+
+def test_each_tabs_tools_sit_on_a_bar_under_the_tabs() -> None:
+    index = read("index.html")
+    head = index[index.index('<div class="panel-head">') :]
+    head = head[: head.index('<div class="panel-bar">')]
+    assert "panel-tools" not in head and 'id="panel-toggle"' in head
+    bar = index[index.index('<div class="panel-bar">') :]
+    for element_id in ("point-tools", "frames-tools", "commands-tools"):
+        assert f'id="{element_id}"' in bar, element_id
+
+
+def test_point_bar_names_the_point_in_full() -> None:
+    index = read("index.html")
+    tools = index[index.index('id="point-tools"') :]
+    tools = tools[: tools.index('id="history-view"')]
+    for element_id in ("point-kind", "point-name", "point-value"):
+        assert f'id="{element_id}"' in tools, element_id
+    assert 'id="history-title"' not in index
+    css = read("style.css")
+    rule = re.search(r"\.point-name \{([^}]*)\}", css)
+    assert rule and "max-width" not in rule.group(1)
+
+
+def test_closing_the_point_keeps_its_tab() -> None:
+    assert "showPanelTab" not in function_body(read("app.js"), "closeHistory")
+
+
+def test_point_tab_shows_a_point_commands_among_its_reports() -> None:
+    script = read("app.js")
+    assert "pointTimeline(" in function_body(script, "renderHistory")
+    assert "commands" in function_body(script, "renderHistory")
+    assert "commandRow" in script
+    assert re.search(r"tr\.command td \{", read("style.css"))
+
+
+def test_picking_a_point_neither_expands_the_panel_nor_leaves_commands() -> None:
     body = function_body(read("app.js"), "pickPoint")
-    assert 'showPanelTab("history")' in body and '"control"' in body
+    assert 'showPanelTab("point")' in body and '"commands"' in body
     assert "setPanelCollapsed" not in body
 
 
@@ -294,11 +346,12 @@ def test_frame_numbers_open_the_frames_tab() -> None:
     assert ".panel-collapsed #divider" in css
 
 
-def test_control_form_and_log_sit_in_the_control_tab() -> None:
+def test_command_log_sits_in_the_commands_tab() -> None:
     index = read("index.html")
     panel = index[index.index('id="panel"') :]
-    for element_id in ("tab-control", "control-body", "other-point", "other-writer", "control-rows", "control-clear"):
+    for element_id in ("tab-commands", "commands-body", "control-rows", "control-clear"):
         assert f'id="{element_id}"' in panel, element_id
+    assert 'id="other-point"' not in panel and 'id="tab-control"' not in index
     assert 'class="control"' not in index and 'id="command-results"' not in index
     script = read("app.js")
     assert 'from "./controls.js"' in script
@@ -357,18 +410,23 @@ def test_writer_shows_running_then_the_newest_result() -> None:
     assert "writerPending(" in body and "outcomeText(" in body and "frameRange(" in body
 
 
-def test_another_point_opens_the_writer_in_the_control_tab() -> None:
+def test_another_point_opens_the_writer_in_a_points_menu() -> None:
     index = read("index.html")
-    body = index[index.index('id="control-body"') : index.index('id="history-body"')]
-    assert body.index('id="other-point"') < body.index('id="other-writer"') < body.index('id="control-rows"')
-    assert re.search(r'id="other-index"[^>]*max="65535"', body)
-    assert "Write to another point" in body
+    start = index.index('<div class="tabs-row">')
+    row = index[start : index.index('<div id="points-scroll"', start)]
+    other = menu(row, "other-menu")
+    assert "Write to index" in other[: other.index("</summary>")]
+    assert other.index('id="other-point"') < other.index('id="other-writer"')
+    assert re.search(r'id="other-index"[^>]*max="65535"', other)
     script = read("app.js")
-    assert "openWriter(" in script and '"panel"' in script
+    assert "openWriter(" in script and '"menu"' in script
+    # The writer's quick buttons are redrawn on click, so the menu is found on the dispatch path.
+    assert "composedPath()" in script[script.index('document.addEventListener("click", (event) => closeMenus') :][:200]
 
 
 def test_history_count_names_what_it_counts() -> None:
-    assert "reports of this point" in function_body(read("app.js"), "renderHistory")
+    body = function_body(read("app.js"), "renderHistory")
+    assert '"report"' in body and '"command"' in body
 
 
 def test_writer_form_is_held_not_looked_up() -> None:

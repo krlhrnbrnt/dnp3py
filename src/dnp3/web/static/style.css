@@ -301,8 +301,8 @@ details.align-end > .menu-panel { left: auto; right: 0; }
 .ops .mark { margin-left: 6px; color: var(--ok); cursor: help; }
 .ops .mark.failed { color: var(--error); font-weight: 600; }
 
-/* Panel under the points: one height for every tab; a header row of tabs, the active tab's tools
-   and the collapse toggle, then the active tab's body. */
+/* Panel under the points: one height for every tab; a header row of tabs and the collapse toggle,
+   a bar with the active tab's tools, then the active tab's body. */
 .panel { flex: 0 1 auto; height: 40%; min-height: 120px; display: flex; flex-direction: column; background: var(--sheet); }
 .panel-head { display: flex; align-items: center; gap: 6px 14px; padding: 0 8px 0 10px; background: var(--panel); border-bottom: 1px solid var(--line); }
 .panel-tabs { display: flex; align-self: stretch; gap: 2px; flex: none; }
@@ -316,20 +316,24 @@ details.align-end > .menu-panel { left: auto; right: 0; }
 }
 .panel-tabs [role="tab"]:hover { background: var(--hover); }
 .panel-tabs [role="tab"][aria-selected="true"] { color: var(--ink); font-weight: 600; border-bottom-color: var(--tx); }
-.history-title { display: inline-block; max-width: 22em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
-.tab-close { margin-left: 4px; padding: 0 4px; border-radius: 3px; color: var(--muted); font-weight: 400; }
-.tab-close:hover { background: var(--line); color: var(--ink); }
-.panel-tools { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 5px 0; }
+.point-chip { margin-left: 4px; padding: 0 5px; border-radius: 3px; background: var(--tx-soft); color: var(--tx); font: 600 11px var(--mono); }
+.panel-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 5px 8px 5px 10px; border-bottom: 1px solid var(--hairline); }
+/* The whole name: the bar wraps before it cuts a point's name. */
+.point-name { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.point-value { font: 600 12px var(--mono); }
 .panel-tools input[type="search"] { width: 16em; }
 .panel-toggle { margin-left: auto; padding: 3px 8px; }
 .panel-toggle[aria-expanded="false"] .chev { transform: translateY(2px) rotate(-135deg); }
 
 /* Collapsed: only the header row stays; !important overrides any height set by dragging the divider. */
 .panel-collapsed .panel { height: auto !important; min-height: 0; }
-.panel-collapsed #divider, .panel-collapsed .panel-tools, .panel-collapsed .panel-body { display: none; }
+.panel-collapsed #divider, .panel-collapsed .panel-bar, .panel-collapsed .panel-body { display: none; }
 
 .history-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .history-body .scroll { flex: 1; }
+.history-table tr.command td { background: var(--tx-soft); }
+.history-table tr.command .outcome { color: var(--ok); }
+.history-table tr.command.failed .outcome { color: var(--error); font-weight: 600; }
 .small-seg label { padding: 1px 8px; font-size: 12px; }
 
 /* Trend of the selected point: value over time above, receipt lag of stamped reports below. */
@@ -404,16 +408,16 @@ tr.flash { animation: flash 1.2s ease-out; }
 
 .empty { color: var(--muted); padding: 10px 12px; margin: 0; }
 
-/* Control tab: the log of every control sent. */
-.control-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.control-body .scroll { flex: 1; }
+/* Commands tab: the log of every control sent. */
+.commands-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.commands-body .scroll { flex: 1; }
 
-/* Write to another point, and the writer box it opens. */
-.other-point { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; padding: 8px 10px; border-bottom: 1px solid var(--hairline); }
-.other-point .sec { align-self: center; }
-.other-writer .writer:not([hidden]) { margin: 8px 10px; }
+/* Write to index: any output by index, and the writer box it opens. */
+.other-panel { width: max-content; max-width: min(60em, 90vw); }
+.other-point { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; padding: 8px 10px; }
+.other-writer .writer:not([hidden]) { margin: 0 10px 10px; box-shadow: none; }
 
-/* The writer box, under an output's row or in the Control tab. */
+/* The writer box, under an output's row or in the Write to index menu. */
 .grid tbody tr.writer-row, .grid tbody tr.writer-row:hover { background: none; cursor: default; }
 .grid.data tbody tr.writer-row > td { padding: 8px 10px; white-space: normal; font: 13px/1.4 var(--sans); }
 .writer {
